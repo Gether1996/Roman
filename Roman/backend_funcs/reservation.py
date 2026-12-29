@@ -888,7 +888,7 @@ def deactivate_reservation(request):
         json_data = json.loads(request.body)
         try:
             reservation = Reservation.objects.get(id=json_data.get('reservation_id'))
-            if not request.user.is_superuser and reservation.email != request.user.email:
+            if not request.user.is_superuser and reservation.user_id != request.user.id:
                 return JsonResponse({'status': 'error', 'message_sk': 'Nemáte oprávnenie zrušiť túto rezerváciu.', 'message_en': 'You are not authorized to cancel this reservation.'}, status=403)
             if not request.user.is_superuser and reservation.status in CANCELLED_STATUSES:
                 return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Táto rezervácia je už zrušená.', 'message_en': 'This reservation is already cancelled.'}, status=409)

@@ -1,0 +1,5 @@
+Automaticky vygenerované, na tento e-mail neodpovedajte.<br>
+  <span lang="en">Automatically generated, do not reply to this e-mail.</span><br><br>
+  {% for phone in contact.phones %}{{ phone.label }}: {% if phone.link %}<a href="{{ phone.link }}" style="color:#0b5755;text-decoration:underline;">{{ phone.number }}</a>{% else %}{{ phone.number }}{% endif %}<br>
+  {% endfor %}{% if contact.email %}Email: <a href="{{ contact.email_link }}" style="color:#0b5755;text-decoration:underline;">{{ contact.email }}</a><br>
+  {% endif %}{{ contact.address }}

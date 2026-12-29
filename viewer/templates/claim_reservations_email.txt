@@ -1,0 +1,16 @@
+{% autoescape off %}Dobrý deň,
+
+ak ste sa objednali aj bez prihlásenia alebo telefonicky, tieto rezervácie si môžete pripojiť k účtu na webe Masáže Vlčince (odkaz platí 1 hodinu, na webe to ešte potvrdíte):
+{{ link }}
+
+Ak ste o odkaz nežiadali, e-mail ignorujte a pripojenie nepotvrdzujte. Nič sa nezmení.
+
+--
+
+Hello,
+
+if you have also booked without signing in or by phone, you can add those reservations to your Masáže Vlčince account (the link is valid for 1 hour, you will confirm it on the website):
+{{ link }}
+
+If you did not ask for the link, ignore this e-mail and do not confirm anything. Nothing will change.
+{% endautoescape %}

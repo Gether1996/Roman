@@ -153,29 +153,35 @@ def reservation_bootstrap(request):
     })
 
 
+def client_status(reservation):
+    status = reservation.status or ''
+    if status.startswith('Zrušená') or (not reservation.active and reservation.cancellation_reason):
+        return 'cancelled_by_client' if status == 'Zrušená zákazníkom' else 'cancelled_by_salon'
+    return 'approved' if reservation.active or status == 'Schválená' else 'pending'
+
+
 def my_reservations(request):
     get_request_language(request)
 
     if not request.user.is_authenticated:
         return JsonResponse({'status': 'error'}, status=401)
 
-    reservations = Reservation.objects.filter(email=request.user.email).order_by('-datetime_from')
+    # Only the account decides. The e-mail typed in the registration is not verified, so it proves nothing;
+    # older reservations are attached in claim_reservations.py.
+    reservations = Reservation.objects.filter(user=request.user).order_by('-datetime_from')
     data = [
         {
             'id': reservation.id,
-            'name_surname': reservation.name_surname,
-            'massage_name': reservation.massage_name if reservation.massage_name else "",
-            'email': reservation.email if reservation.email else "",
-            'phone_number': reservation.phone_number if reservation.phone_number else "",
-            'date': reservation.get_date_string(),
-            'time': reservation.get_time_range_string(),
+            'massage_name': reservation.massage_name or '',
             'worker': reservation.worker,
-            'status': reservation.status if reservation.status else "",
-            'special_request': reservation.special_request if reservation.special_request else "",
-            'created_at': reservation.get_created_at_string(),
-            'active': reservation.active,
+            'date': reservation.datetime_from.strftime('%Y-%m-%d'),
+            'time_from': reservation.datetime_from.strftime('%H:%M'),
+            'time_to': reservation.datetime_to.strftime('%H:%M'),
+            'duration': int((reservation.datetime_to - reservation.datetime_from).total_seconds() // 60),
+            'status': client_status(reservation),
             'is_past': datetime.now() > reservation.datetime_to,
-            'cancellation_reason': reservation.cancellation_reason if reservation.cancellation_reason else ""
+            'special_request': reservation.special_request or '',
+            'cancellation_reason': reservation.cancellation_reason or '',
         }
         for reservation in reservations
     ]

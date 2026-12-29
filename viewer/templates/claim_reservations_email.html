@@ -1,0 +1,12 @@
+{% extends 'email_base.html' %}
+{% block title %}Staršie rezervácie / Earlier reservations{% endblock %}
+{% block preview %}Odkaz platí 1 hodinu / The link is valid for 1 hour{% endblock %}
+{% block heading %}Staršie rezervácie / Earlier reservations{% endblock %}
+{% block content %}
+<p style="margin:0;">Ak ste sa objednali aj bez prihlásenia alebo telefonicky, tieto rezervácie si môžete pripojiť k svojmu účtu. Na webe to ešte potvrdíte.</p>
+<p lang="en" style="margin:0 0 20px 0;color:#4d5b60;">If you have also booked without signing in or by phone, you can add those reservations to your account. You will confirm it on the website.</p>
+{% include 'email_button.html' with url=link label='Pripojiť rezervácie' label_en='Add reservations' %}
+<p style="margin:12px 0 0 0;">Odkaz platí 1 hodinu. Ak ste oň nežiadali, e-mail ignorujte a pripojenie nepotvrdzujte, nič sa nezmení.</p>
+<p lang="en" style="margin:0;color:#4d5b60;">The link is valid for 1 hour. If you did not ask for it, ignore this e-mail and do not confirm anything, nothing will change.</p>
+{% endblock %}
+{% block footer %}{% include 'email_footer_account.html' %}{% endblock %}

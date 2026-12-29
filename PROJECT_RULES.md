@@ -30,6 +30,7 @@ Roman/                   ← Django project package (settings, urls, wsgi, asgi)
     clients.py           ← Saved clients offered to the admin (contacts, last and next visit)
     general.py           ← Language switching, reviews (add/delete)
     reservation.py       ← Slot checking, booking, approval, cancellation
+    claim_reservations.py ← Link that attaches older reservations to the client's account
     settings_view.py     ← Admin schedule config, turned-off days
     users.py             ← Login, logout, registration, delete saved person
 viewer/                  ← Main app: models, views (page renders), templates, context processors
@@ -64,7 +65,8 @@ static/                  ← CSS, JS, FontAwesome, images
 ### `Reservation`
 The core model. Key fields:
 - `massage_name` — type of massage (e.g., "Klasická masáž")
-- `user` — FK to CustomUser (nullable; guest bookings allowed)
+- `user` — FK to CustomUser: the signed-in client who booked, the admin for bookings made in the salon, empty for a guest. **Only this field decides whose
+  the reservation is**, never the e-mail. `on_delete=CASCADE`, so an account is deleted only through `CustomUser.delete()`, which detaches the reservations first
 - `name_surname`, `email`, `phone_number` — contact info
 - `datetime_from`, `datetime_to` — naive datetimes (**NO timezone**)
 - `active` — `True` = confirmed/approved; `False` = cancelled
@@ -138,6 +140,13 @@ TIME_ZONE = 'UTC'
   Rules: the link is built only from `SITE_URL`; the token stays after `#` (never in a path or query, so never in access logs or Referer) and is never logged;
   the answer (text, status, time) must not reveal whether the account exists; changing the password ends all sessions of the account.
   Requests are limited to 3 per address in 30 minutes; the counter is in the memory of each gunicorn process, so the limit is approximate.
+- **The e-mail of an account is not verified** (anybody can register any address), so an equal e-mail never gives access to data. The profile and the cancellation
+  go only by `Reservation.user`. A booking the admin makes for a client is never attached to the client's account by itself.
+- Older reservations (made as a guest or by phone) are attached by `Roman/backend_funcs/claim_reservations.py`: `POST /api/my-reservations/link/` e-mails a link to
+  the address of the signed-in account (`/profile/#pripojit=<token>`), the page attaches after a click with `POST /api/my-reservations/attach/`.
+  Rules: opening the link changes nothing; the token is signed for the account and its present address, valid for 1 hour, stays after `#` and is never logged;
+  it works only while that account is signed in; only reservations with the same address (letter case aside) without `user` or with a superuser are attached, never
+  the ones of another account; before that nothing tells whether there are any, the offer and the answer are the same for everybody. Limit: 3 per address in 30 minutes.
 - Two roles:
   - **Regular user** — can view their profile and cancel their own reservations.
   - **Superuser (admin)** — can access `settings_view`, `all_reservations`, `calendar_view_admin`; can create reservations directly (auto-approved); can approve/reject/delete reservations; can manage turned-off days and schedule.
@@ -196,8 +205,8 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - A cancelled reservation is never approved (`409 ALREADY_CANCELLED`): its time may be taken again.
 
 ### Cancellation:
-- Client cancels: `DELETE /deactivate_reservation/` — `active=False`, `status="Zrušená zákazníkom"`, notification email to salon.
-  The profile offers it for approved and waiting reservations. Only an own one (same e-mail, 403), not past (400) and not cancelled yet (409).
+- Client cancels: `DELETE /deactivate_reservation/` — `active=False`, `status="Zrušená zákazníkom"`, notification email to salon. The `reason` is optional.
+  The profile offers it for approved and waiting reservations. Only an own one (`Reservation.user`, 403), not past (400) and not cancelled yet (409).
 - Admin cancels: `DELETE /deactivate_reservation_by_admin/` — `note` is the message for the client, stored in `cancellation_reason` (over 254 characters → 400, never cut),
   `personal_note` stays untouched, email to client. Already cancelled → 409.
 - `POST /resend_confirmation/` works only for an approved reservation (409 `NOT_APPROVED`), the e-mail says "confirmed".
@@ -287,6 +296,8 @@ Hours stored as `HH:MM` strings.
   - **Admin cancels** (`cancelled`) → to client (with the message from the salon).
   - **Client cancels** (`cancelled_by_client`) → to salon admin (with the reason).
   - **Forgotten password** → to the account's address (`password_reset_email.html` + `.txt`, sent in a background thread).
+  - **Older reservations** → to the account's address (`claim_reservations_email.html` + `.txt`); a failure is told to the client, it reveals nothing.
+    Both account e-mails share `email_footer_account.html`.
 
 ---
 
@@ -294,7 +305,7 @@ Hours stored as `HH:MM` strings.
 
 - **Bootstrap 5** for layout and components.
 - **jQuery 3.6** for DOM manipulation and AJAX.
-- **SweetAlert2** for all user-facing alerts, confirmations, and notifications. A short success message that needs no answer: `store.notify(text)` (`SiteToast.js`, announced by screen readers).
+- **SweetAlert2** for alerts and confirmations of the older pages. New ones use `ConfirmDialog.js` (keyboard and focus from `utils/dialog.js`), the profile has no SweetAlert window. A short success message that needs no answer: `store.notify(text)` (`SiteToast.js`, announced by screen readers).
 - Colours of `.btn` variants are set once in `vue-app.css` through `--btn-text`, `--btn-line` and Bootstrap's `--bs-btn-*-bg`; do not add `:hover` colours per page.
 - Headings of the public web follow one rule in `vue-app.css`: `h1` and `h2` Cormorant Garamond, `h3` Plus Jakarta Sans 700. Components set only the size.
 - On the homepage a solid button (`btn-primary-strong`) always means booking, other actions are `btn-secondary-soft`. Techniques and contact share the `.tile` component: rows in one panel on a phone, cards from 641 px.
@@ -341,11 +352,14 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 |---|---|---|
 | `/` | `homepage` | Public |
 | `/reservation/` | `reservation` | Public |
-| `/profile/` | `profile` | Authenticated |
+| `/profile/` | `profile` (ProfileView.js) | Public, the list only after signing in |
 | `/nove-heslo/` | `vue_app` (NewPasswordView.js) | Public, needs the link from the e-mail |
 | `/all_reservations/` | `all_reservations` | Superuser |
 | `/settings_view/` | `settings` | Superuser |
 | `/calendar_view_admin/` | `calendar_view_admin` | Superuser |
+
+The profile shows the upcoming reservations from the nearest one, the past and cancelled ones below (5, then more on request). `GET /api/my-reservations/` sends no name,
+phone or e-mail. "Rezervovať znova" opens step 1 with the same therapist and massage through `bookingChoice.js`, nothing goes to the address.
 
 `all_reservations` defaults to sorting by `datetime_from` descending with pagination. Reservation data itself is loaded via `GET /get_all_reservations_data/` (AJAX) with filter and sort params.
 

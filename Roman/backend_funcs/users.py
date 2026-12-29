@@ -142,6 +142,9 @@ def delete_account(request):
         return JsonResponse({'status': 'error', 'message_sk': 'Nesprávne heslo.', 'message_en': 'Incorrect password.'}, status=400)
     Reservation.objects.filter(user=user).update(user=None)
     log_change(request, 'delete', 'account', f'Klient zrušil svoj účet: {user.email}', obj=user)
+    language = request.session.get('django_language')
     django_logout(request)
+    if language:
+        request.session['django_language'] = language
     user.delete()
     return JsonResponse({'status': 'success', 'message_sk': 'Účet bol zrušený.', 'message_en': 'Your account was deleted.'})

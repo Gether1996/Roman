@@ -374,6 +374,208 @@ class ClientCancelTests(BaseTest):
         self.assertEqual(mail.outbox, [])
 
 
+class ProfileCase(BaseTest):
+    """Shared by the tests of the profile: jan@test.sk is signed in, `make` saves a reservation with his address."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.owner = CustomUser.objects.create(email='jan@test.sk', username='jan')
+        self.other = CustomUser.objects.create(email='iny@test.sk', username='iny')
+        self.start = datetime.combine(next_weekday('Monday'), time(10))
+        self.client.force_login(self.owner)
+
+    def make(self, days=0, **fields):
+        start = self.start + timedelta(days=days)
+        return Reservation.objects.create(**{
+            'name_surname': 'Ján Tajný', 'email': 'jan@test.sk', 'phone_number': '0900 123 456', 'worker': 'Roman', 'status': 'Schválená',
+            'active': True, 'massage_name': '60 min masáž', 'datetime_from': start, 'datetime_to': start + timedelta(hours=1), **fields})
+
+    def signed_in(self, user):
+        client = Client()
+        client.force_login(user)
+        return client
+
+    def rows(self, client=None):
+        return (client or self.client).get('/api/my-reservations/').json()['reservations']
+
+    def shown(self, client=None):
+        return {row['id'] for row in self.rows(client)}
+
+    def cancel(self, reservation, client=None):
+        return (client or self.client).delete('/deactivate_reservation/', json.dumps({'reservation_id': reservation.id, 'reason': ''}),
+                                              content_type='application/json')
+
+
+class MyReservationsTests(ProfileCase):
+    """The profile: only reservations made with the account, never the ones that just have the same e-mail."""
+
+    def test_same_email_is_not_enough_to_see_or_cancel(self):
+        found = [self.make(user=user) for user in (None, self.admin, self.other)]
+        self.assertEqual(self.shown(), set())
+        for reservation in found:
+            self.assertEqual(self.cancel(reservation).status_code, 403)
+        self.assertEqual(Reservation.objects.filter(status='Schválená', active=True).count(), 3)
+        self.assertEqual(mail.outbox, [])
+
+    def test_owner_sees_and_cancels_own_whatever_the_contact_is(self):
+        mine = [self.make(user=self.owner), self.make(1, user=self.owner, email='firma@test.sk'), self.make(2, user=self.owner, email=None)]
+        self.assertEqual(self.shown(), {r.id for r in mine})
+        for reservation in mine:
+            self.assertEqual(self.cancel(reservation).status_code, 200)
+        self.assertEqual({row['status'] for row in self.rows()}, {'cancelled_by_client'})
+        self.assertNotIn('Dôvod', ''.join(message.body for message in mail.outbox))
+        self.assertEqual(self.shown(self.signed_in(self.other)), set())
+        self.assertEqual(Client().get('/api/my-reservations/').status_code, 401)
+
+    def test_superuser_may_still_cancel_any(self):
+        self.assertEqual(self.cancel(self.make(user=self.owner), self.signed_in(self.admin)).status_code, 200)
+
+    def test_answer_has_no_contact(self):
+        self.make(user=self.owner, special_request='Bez hudby', personal_note='INTERNE')
+        answer = self.client.get('/api/my-reservations/').content.decode()
+        self.assertIn('Bez hudby', answer)
+        self.assertNotRegex(json.dumps(json.loads(answer), ensure_ascii=False), r'Tajný|0900|jan@test\.sk|INTERNE')
+
+    def test_whose_the_new_reservation_is(self):
+        def user_after(client, slot):
+            self.assertEqual(self.post('/create_reservation/', self.booking(timeSlot=slot), client).status_code, 200)
+            return Reservation.objects.latest('id').user
+        self.assertIsNone(user_after(Client(), '10:00'))
+        self.assertEqual(user_after(self.client, '12:00'), self.owner)
+        self.assertEqual(user_after(self.signed_in(self.admin), '14:00'), self.admin)  # never the client of that e-mail
+        self.assertEqual(len(self.shown()), 1)
+
+
+@override_settings(SITE_URL='https://web.test/')
+class ClaimReservationsTests(ProfileCase):
+    """Older reservations are attached only through the link from the mailbox of the account."""
+
+    def ask(self, client=None):
+        return self.post('/api/my-reservations/link/', {}, client)
+
+    def token(self):
+        """From the last e-mail, the same in the text and in the HTML part."""
+        message = mail.outbox[-1]
+        found = re.search(r'https://web\.test/profile/#pripojit=([\w:-]+)', message.body)
+        self.assertIn(found.group(0), message.alternatives[0][0])
+        return found.group(1)
+
+    def attach(self, token, client=None):
+        return self.post('/api/my-reservations/attach/', {'token': token}, client)
+
+    def refused(self, token, client=None):
+        response = self.attach(token, client)
+        self.assertEqual((response.status_code, response.json()['error_code']), (400, 'INVALID_LINK'))
+        self.assertTrue(response.json()['message_sk'] and response.json()['message_en'])
+
+    def test_whole_way_from_the_email(self):
+        guest, phoned = self.make(email='JAN@Test.sk'), self.make(-30, user=self.admin)
+        theirs, elsewhere = self.make(1, user=self.other), self.make(2, email='xjan@test.sk')
+        self.assertEqual(self.ask().json(), {'status': 'success'})
+        self.assertEqual(mail.outbox[0].to, ['jan@test.sk'])
+        token = self.token()
+
+        for _ in range(2):
+            self.assertEqual(self.client.get('/profile/').status_code, 200)
+        self.assertEqual(self.client.get('/api/my-reservations/attach/', {'token': token}).status_code, 405)
+        self.assertEqual(self.client.get('/api/my-reservations/link/').status_code, 405)
+        self.assertEqual(self.shown(), set())
+
+        self.assertEqual(self.attach(token).json(), {'status': 'success', 'attached': 2})
+        self.assertEqual(self.shown(), {guest.id, phoned.id})
+        self.assertEqual(self.attach(token).json(), {'status': 'success', 'attached': 0})
+        self.assertEqual(self.shown(), {guest.id, phoned.id})
+        theirs.refresh_from_db()
+        elsewhere.refresh_from_db()
+        self.assertEqual((theirs.user, elsewhere.user), (self.other, None))
+
+        entry = AuditLog.objects.get(area='account')
+        self.assertEqual((entry.summary, entry.changes), ('Pripojené staršie rezervácie k účtu: 2', ''))
+        self.assertEqual(self.cancel(guest).status_code, 200)
+
+    def test_answer_does_not_tell_whether_there_are_any(self):
+        empty = self.ask()
+        self.make()
+        found = self.ask()
+        self.assertEqual((empty.status_code, empty.content), (found.status_code, found.content))
+        texts = [message.body.replace(re.search(r'#pripojit=[\w:-]+', message.body).group(0), '') for message in mail.outbox]
+        self.assertEqual(texts[0], texts[1])
+
+    def test_link_works_only_for_its_account_and_present_address(self):
+        reservation = self.make()
+        self.ask()
+        token = self.token()
+        self.assertEqual(self.attach(token, Client()).status_code, 401)
+        self.assertEqual(self.ask(Client()).status_code, 401)
+        self.refused(token, self.signed_in(self.other))
+        self.assertEqual(self.attach(token, self.signed_in(self.admin)).status_code, 403)
+        for broken in (None, '', 'x', token[:-1] + ('a' if token[-1] != 'a' else 'b'), 'x' + token, [token], {'a': 1}):
+            self.refused(broken)
+        with patch('django.core.signing.time.time', return_value=datetime.now().timestamp() + 59 * 60):
+            self.assertEqual(self.attach(token).json()['attached'], 1)
+        Reservation.objects.update(user=None)
+        with patch('django.core.signing.time.time', return_value=datetime.now().timestamp() + 61 * 60):
+            self.refused(token)
+        CustomUser.objects.filter(pk=self.owner.pk).update(email='novy@test.sk')
+        self.refused(token)
+        reservation.refresh_from_db()
+        self.assertIsNone(reservation.user)
+
+    def test_link_survives_signing_in(self):
+        self.owner.set_password('heslo-na-skusku')
+        self.owner.save()
+        self.make()
+        client = Client()
+        self.ask(self.signed_in(self.owner))
+        self.assertEqual(self.post('/login_api/', {'email': 'jan@test.sk', 'password': 'heslo-na-skusku'}, client).status_code, 200)
+        self.assertEqual(self.attach(self.token(), client).json()['attached'], 1)
+
+    def test_similar_letters_are_another_address(self):
+        from Roman.backend_funcs.claim_reservations import _same_address
+        self.assertTrue(_same_address('Jan@Test.sk ', 'jan@test.sk'))
+        for other in ('ján@test.sk', '\u212aan@test.sk', 'jan@test.sk.sk', '', None):
+            self.assertFalse(_same_address(other, 'jan@test.sk' if other != '\u212aan@test.sk' else 'kan@test.sk'))
+
+    def test_requests_are_limited_and_a_failure_is_admitted(self):
+        with patch('Roman.backend_funcs.claim_reservations.EmailMultiAlternatives.send', side_effect=OSError('secret detail')), \
+                self.assertLogs('Roman.backend_funcs.claim_reservations', 'ERROR') as logs:
+            self.assertEqual(self.ask().json()['error_code'], 'EMAIL_FAILED')
+        self.assertEqual(logs.output, ['ERROR:Roman.backend_funcs.claim_reservations:Claim reservations e-mail failed: OSError'])
+        self.assertEqual([self.ask().status_code for _ in range(3)], [200, 200, 429])
+        self.assertEqual(self.ask(self.signed_in(self.other)).status_code, 200)
+
+    def test_only_with_csrf_token(self):
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.owner)
+        self.assertEqual((self.ask(strict).status_code, self.attach('x', strict).status_code), (403, 403))
+
+    def test_attached_reservations_survive_every_way_of_deleting_the_account(self):
+        def by_client(user):
+            user.set_password('heslo-na-skusku')
+            user.save()
+            client = self.signed_in(user)
+            client.post('/switch_language/en/')
+            self.assertEqual(self.post('/api/delete-account/', {'password': 'heslo-na-skusku'}, client).status_code, 200)
+            self.assertEqual(client.get('/api/bootstrap/').json()['language'], 'en')
+        admin = self.signed_in(self.admin)
+        ways = (by_client,
+                lambda user: admin.delete(f'/api/admin/users/{user.id}/'),
+                lambda user: admin.post(f'/admin/accounts/customuser/{user.id}/delete/', {'post': 'yes'}),
+                lambda user: admin.post('/admin/accounts/customuser/', {'action': 'delete_selected', 'post': 'yes', '_selected_action': [user.id]}))
+        reservation = self.make(email='p@test.sk')
+        for way in ways:
+            cache.clear()
+            user = CustomUser.objects.create(email='p@test.sk', username='p')
+            client = self.signed_in(user)
+            self.ask(client)
+            self.assertEqual(self.attach(self.token(), client).json()['attached'], 1)
+            way(user)
+            self.assertFalse(CustomUser.objects.filter(email='p@test.sk').exists())
+            self.assertIsNone(Reservation.objects.get(id=reservation.id).user)
+
+
 class ReservationNotesTests(BaseTest):
     """The internal note stays with the salon, the message for the client goes to cancellation_reason."""
 
@@ -383,7 +585,7 @@ class ReservationNotesTests(BaseTest):
         self.client.force_login(self.admin)
         day = next_weekday('Monday')
         self.reservation = Reservation.objects.create(
-            name_surname='Ján Test', email='jan@test.sk', worker='Roman', status='Schválená', active=True, personal_note='INTERNE',
+            user=self.owner, name_surname='Ján Test', email='jan@test.sk', worker='Roman', status='Schválená', active=True, personal_note='INTERNE',
             datetime_from=datetime.combine(day, time(10)), datetime_to=datetime.combine(day, time(11)))
 
     def cancel(self, note):
@@ -629,9 +831,11 @@ class ReservationEmailTests(BaseTest):
         self.assertEqual(Reservation.objects.count(), 3)
 
     def test_cancellation_by_the_client(self):
-        self.client.force_login(CustomUser.objects.create(email='anna@test.sk', username='anna@test.sk'))
-        self.set(name_surname='Veľmi dlhé meno ' * 9)
-        self.client.delete('/deactivate_reservation/', json.dumps({'reservation_id': self.reservation.id}), content_type='application/json')
+        owner = CustomUser.objects.create(email='anna@test.sk', username='anna@test.sk')
+        self.client.force_login(owner)
+        self.set(name_surname='Veľmi dlhé meno ' * 9, user=owner)
+        response = self.client.delete('/deactivate_reservation/', json.dumps({'reservation_id': self.reservation.id, 'reason': ''}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
         subject, text, html = self.parts()
         name = subject.removeprefix('Zrušená rezervácia (Roman): št 15. 1. o 10:00, ')
         self.assertTrue(name.startswith('Veľmi dlhé meno') and name.endswith('…') and len(name) <= 40, subject)
@@ -732,6 +936,17 @@ class AdminReservationTests(BaseTest):
         self.a.save()
         self.assertEqual(self.client.delete(f'/api/admin/users/{user.id}/').status_code, 200)
         self.assertTrue(Reservation.objects.filter(id=self.a.id).exists())
+
+    def test_reservations_survive_the_account_in_django_admin(self):
+        def account(name):
+            return CustomUser.objects.create(email=f'{name}@test.sk', username=name)
+        one, two, booking_admin = account('jeden'), account('dva'), account('tri')
+        for reservation, user in ((self.a, one), (self.b, two)):
+            Reservation.objects.filter(id=reservation.id).update(user=user)
+        self.assertEqual(self.client.post(f'/admin/accounts/customuser/{one.id}/delete/', {'post': 'yes'}).status_code, 302)
+        self.client.post('/admin/accounts/customuser/', {'action': 'delete_selected', 'post': 'yes', '_selected_action': [two.id, booking_admin.id]})
+        self.assertEqual(list(CustomUser.objects.all()), [self.admin])
+        self.assertEqual(Reservation.objects.filter(user=None).count(), 2)
 
 
 class SystemConfigTests(BaseTest):

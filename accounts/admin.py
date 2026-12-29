@@ -42,3 +42,7 @@ class CustomUserAdmin(UserAdmin):
             'fields': ('email', 'name', 'surname', 'username', 'phone_number', 'password1', 'password2'),
         }),
     )
+
+    def delete_queryset(self, request, queryset):
+        for user in queryset:  # one by one, so that the reservations stay (see CustomUser.delete)
+            user.delete()

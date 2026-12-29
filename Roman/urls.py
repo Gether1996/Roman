@@ -33,6 +33,7 @@ from Roman.backend_funcs.settings_view import (
     delete_turned_off_days,
     save_settings,
 )
+from Roman.backend_funcs.claim_reservations import claim_confirm, claim_request
 from Roman.backend_funcs.password_reset import password_reset_check, password_reset_confirm, password_reset_request
 from Roman.backend_funcs.users import delete_account, delete_saved_person, login_api, logout, registration
 from Roman.backend_funcs import admin_api
@@ -57,6 +58,8 @@ urlpatterns = [
     path('api/homepage/', homepage_data, name='api_homepage'),
     path('api/reservation-bootstrap/', reservation_bootstrap, name='api_reservation_bootstrap'),
     path('api/my-reservations/', my_reservations, name='api_my_reservations'),
+    path('api/my-reservations/link/', claim_request, name='claim_request'),
+    path('api/my-reservations/attach/', claim_confirm, name='claim_confirm'),
     path('api/settings-bootstrap/', settings_bootstrap, name='api_settings_bootstrap'),
     path('api/admin-calendar/', admin_calendar_data, name='api_admin_calendar'),
 
