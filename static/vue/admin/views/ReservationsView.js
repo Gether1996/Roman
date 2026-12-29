@@ -1,4 +1,4 @@
-const { defineComponent, ref, reactive, computed, watch, onMounted } = Vue;
+const { defineComponent, ref, reactive, computed, watch, nextTick, onMounted } = Vue;
 
 import {
   api, ui, toast, toastError, confirmDialog, promptDialog, errorMessage,
@@ -7,7 +7,10 @@ import {
 import { adminComponents } from '../components.js';
 import { loadContent, contentState } from '../useContent.js';
 import { store } from '../../store.js';
-import { escapeHtml, normalizeText } from '../../utils/formatters.js';
+import { ClientPicker } from '../../components/ClientPicker.js';
+import { addMinutes, mayFit, startsFor } from '../../utils/booking.js';
+import { lastChoice, useClientChoice } from '../../utils/clients.js';
+import { escapeHtml } from '../../utils/formatters.js';
 import { HistoryEntry } from './HistoryView.js';
 
 /* ------------------------------------------------------------------ detail */
@@ -276,7 +279,7 @@ const ReservationDetail = defineComponent({
 /* ------------------------------------------------------------ new booking */
 const NewReservation = defineComponent({
   name: 'NewReservation',
-  components: { ...adminComponents },
+  components: { ...adminComponents, ClientPicker },
   emits: ['close', 'created'],
   setup(props, { emit }) {
     const route = VueRouter.useRoute();
@@ -289,57 +292,134 @@ const NewReservation = defineComponent({
     });
     const slots = ref([]);
     const slotsLoading = ref(false);
-    const clients = ref([]);
-    const clientQuery = ref('');
-    const clientOpen = ref(false);
+    const slotsKnown = ref(false);
+    const dayNote = ref('');
+    let dateChosen = !!preset.date;
+    let slotsRequest = 0;
     const saving = ref(false);
     const error = ref('');
 
     const services = computed(() => (contentState.content?.services || []).filter((s) => s.workers.includes(form.worker)));
-    const filteredClients = computed(() => {
-      const q = normalizeText(clientQuery.value);
-      if (!q) return clients.value.slice(0, 8);
-      return clients.value.filter((c) => normalizeText(`${c.name_surname} ${c.email} ${c.phone_number}`).includes(q)).slice(0, 8);
-    });
-    const timeEnd = computed(() => {
-      if (!/^\d{2}:\d{2}$/.test(form.time)) return '';
-      const [h, m] = form.time.split(':').map(Number);
-      const total = h * 60 + m + Number(form.duration || 0);
-      return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-    });
+    const timeEnd = computed(() => (/^\d{2}:\d{2}$/.test(form.time) ? addMinutes(form.time, form.duration || 0) : ''));
+
+    /* Client: found in the list or a new one */
+    const clients = ref([]);
+    const clientsLoading = ref(false);
+    const clientsFailed = ref(false);
+    const clientError = ref('');
+    const { client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient } = useClientChoice(form, 'adm-client-name');
+    const lastTime = computed(() => lastChoice(client.value, contentState.content?.services || [], contentState.content?.therapists || []));
+    const lastTimeText = computed(() => (lastTime.value ? `${lastTime.value.service.name.sk || lastTime.value.service.backend_name} · ${lastTime.value.worker}` : ''));
+    const repeated = computed(() => !!lastTime.value && form.worker === lastTime.value.worker && form.serviceId === lastTime.value.service.id);
+    watch(client, () => { clientError.value = ''; });
+
+    async function loadClients() {
+      clientsLoading.value = true;
+      clientsFailed.value = false;
+      try {
+        clients.value = (await api.get('/api/reservation-bootstrap/')).user_options || [];
+      } catch (e) {
+        clientsFailed.value = true;
+      }
+      clientsLoading.value = false;
+    }
+
+    async function repeatLast() {
+      form.worker = lastTime.value.worker;
+      pickService(lastTime.value.service);
+      timesNext = true;
+      await nextTick();
+      showTimes();
+    }
+
+    /** Only the time is left to choose after repeating, so the page moves to it once the times are known. */
+    let timesNext = false;
+    function showTimes() {
+      if (!timesNext || slotsLoading.value) return;
+      timesNext = false;
+      document.querySelector('.adm-times')?.scrollIntoView({ block: 'start' });
+    }
+    watch(slotsLoading, showTimes, { flush: 'post' });
+
+    /* Day and time: only the starts where the whole service fits */
+    const neededMinutes = computed(() => (form.massage_name ? Number(form.duration) : 30));
+    const starts = computed(() => startsFor(slots.value, neededMinutes.value));
+    const outsideFree = computed(() => slotsKnown.value && !slotsLoading.value && !!timeEnd.value && !starts.value.includes(form.time));
+
+    const fetchSlots = async (date) => (await api.post('/check_available_slots/', { worker: form.worker, selectedDate: date })).available_slots || [];
 
     async function loadSlots() {
+      slotsRequest += 1;
+      const request = slotsRequest;
       if (!form.date || !form.worker) return;
       slotsLoading.value = true;
+      slotsKnown.value = false;
+      let found = [];
+      let known = true;
+      try { found = await fetchSlots(form.date); } catch (e) { known = false; }
+      if (request !== slotsRequest) return;
+      slots.value = found;
+      slotsKnown.value = known;
+      slotsLoading.value = false;
+      nextDayWhenFull();
+    }
+
+    /** Nobody has chosen the day yet and today is full: show the nearest free one. */
+    function nextDayWhenFull() {
+      if (slotsKnown.value && !slotsLoading.value && !dateChosen && form.massage_name && !form.time && !starts.value.length) findDay();
+    }
+
+    async function findDay() {
+      slotsRequest += 1;
+      const request = slotsRequest;
+      const from = form.date;
+      dayNote.value = '';
+      slotsLoading.value = true;
+      let day = '';
+      let failed = false;
       try {
-        const data = await api.post('/check_available_slots/', { worker: form.worker, selectedDate: form.date });
-        slots.value = data.available_slots || [];
-      } catch (e) {
-        slots.value = [];
-      } finally {
-        slotsLoading.value = false;
+        const events = (await api.get(`/check_available_slots_ahead/${form.worker}/`)).events || [];
+        const days = events.filter((e) => mayFit(e.extendedProps?.available_count || 0, neededMinutes.value)).map((e) => String(e.start).slice(0, 10));
+        for (const date of days.filter((d) => d > from).slice(0, 10)) {
+          const found = await fetchSlots(date);
+          if (request !== slotsRequest) return;
+          if (startsFor(found, neededMinutes.value).length) { day = date; break; }
+        }
+      } catch (e) { failed = true; }
+      if (request !== slotsRequest) return;
+      slotsLoading.value = false;
+      dateChosen = true;
+      if (day) {
+        form.date = day; // the watcher loads its times
+        dayNote.value = `Najbližší voľný deň: ${weekday(day)} ${fmtDate(day)}`;
+      } else {
+        dayNote.value = failed ? 'Voľné dni sa nepodarilo načítať, skúste to znova.' : 'V najbližších dňoch sa táto služba nezmestí. Vyberte iný dátum.';
       }
+    }
+
+    function setDate(value) {
+      dateChosen = true;
+      dayNote.value = '';
+      form.date = value;
     }
 
     function pickService(service) {
       form.serviceId = service.id;
       form.massage_name = service.backend_name;
       form.duration = service.duration;
-    }
-
-    function pickClient(c) {
-      form.name_surname = c.name_surname;
-      form.email = c.email;
-      form.phone = c.phone_number;
-      clientQuery.value = '';
-      clientOpen.value = false;
+      nextDayWhenFull();
     }
 
     async function submit() {
       error.value = '';
-      if (!form.time) { error.value = 'Vyberte čas začiatku.'; return; }
+      if (!client.value) {
+        clientError.value = 'Vyberte klienta alebo zadajte nového.';
+        document.getElementById('adm-client')?.focus();
+        return;
+      }
+      if (!form.name_surname.trim()) { error.value = 'Zadajte meno klienta.'; editContact(); return; }
       if (!form.massage_name) { error.value = 'Vyberte službu.'; return; }
-      if (!form.name_surname.trim()) { error.value = 'Zadajte meno klienta.'; return; }
+      if (!form.time) { error.value = 'Vyberte čas začiatku.'; return; }
       saving.value = true;
       try {
         await api.post('/create_reservation/', {
@@ -356,7 +436,9 @@ const NewReservation = defineComponent({
       }
     }
 
-    watch(() => [form.worker, form.date], () => { form.time = ''; loadSlots(); });
+    // With another therapist the time (e.g. clicked in the calendar) stays; when it is not free, the form tells it.
+    watch(() => form.worker, loadSlots);
+    watch(() => form.date, () => { form.time = ''; loadSlots(); });
     if (/^\d{2}:\d{2}$/.test(preset.time || '')) {
       setTimeout(() => { form.time = preset.time; }, 0);
     }
@@ -367,22 +449,38 @@ const NewReservation = defineComponent({
     onMounted(async () => {
       await loadContent().catch(() => null);
       loadSlots();
-      try {
-        clients.value = (await api.get('/api/admin/clients/')).clients || [];
-      } catch (e) { /* ignore */ }
     });
+    loadClients();
 
-    return { form, slots, slotsLoading, services, filteredClients, clientQuery, clientOpen, saving, error, timeEnd, pickService, pickClient, submit, minutesLabel, fmtDate, relativeDay, todayISO, durations: [30, 45, 60, 90, 120] };
+    return {
+      form, starts, slotsLoading, slotsKnown, dayNote, outsideFree, findDay, setDate, services, saving, error, timeEnd, pickService, submit,
+      clients, clientsLoading, clientsFailed, clientError, loadClients, client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient,
+      lastTimeText, repeated, repeatLast,
+      minutesLabel, fmtDate, relativeDay, todayISO, durations: [30, 45, 60, 90, 120],
+    };
   },
   template: `
     <a-modal title="Nová rezervácia" wide @close="$emit('close')">
+      <client-picker
+        id="adm-client" v-model:query="clientQuery" class="adm-client" lang="sk" autofocus
+        :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
+        :repeat="lastTimeText" :repeated="repeated" :error="clientError" editable :editing="contactOpen"
+        @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @repeat="repeatLast" @retry="loadClients"
+      />
+      <div v-if="contactOpen" class="adm-grid-3">
+        <a-field label="Meno a priezvisko" required><input id="adm-client-name" v-model="form.name_surname" type="text" maxlength="150" autocomplete="off" /></a-field>
+        <a-field label="Telefón"><input v-model.trim="form.phone" type="tel" maxlength="20" autocomplete="off" /></a-field>
+        <a-field label="E-mail" hint="Ak ho vyplníte, klientovi príde potvrdenie."><input v-model.trim="form.email" type="email" maxlength="254" autocomplete="off" /></a-field>
+      </div>
+      <hr class="adm-divider" />
+
       <div class="adm-grid-2">
         <a-field label="Terapeut">
           <div class="adm-btn-group">
             <button v-for="w in ['Roman', 'Evka']" :key="w" type="button" :class="{ active: form.worker === w }" @click="form.worker = w">{{ w }}</button>
           </div>
         </a-field>
-        <a-field label="Dátum" :hint="relativeDay(form.date)"><date-input v-model="form.date" :min="todayISO()" /></a-field>
+        <a-field label="Dátum" :hint="relativeDay(form.date)"><date-input :model-value="form.date" @update:model-value="setDate" :min="todayISO()" /></a-field>
       </div>
 
       <a-field label="Služba" required>
@@ -393,35 +491,25 @@ const NewReservation = defineComponent({
         </div>
       </a-field>
 
-      <a-field label="Začiatok" required :hint="form.time && timeEnd ? 'Koniec o ' + timeEnd + ' (' + minutesLabel(form.duration) + ')' : 'Vyberte voľný čas alebo zadajte vlastný.'">
+      <a-field label="Začiatok" class="adm-times" required :hint="form.time && timeEnd ? 'Koniec o ' + timeEnd + ' (' + minutesLabel(form.duration) + ')' : 'Vyberte voľný čas alebo zadajte vlastný.'">
         <div v-if="slotsLoading" class="adm-muted adm-small"><i class="fa-solid fa-spinner fa-spin"></i> Hľadám voľné časy…</div>
-        <div v-else class="adm-chip-row" style="margin-bottom:.5rem">
-          <button v-for="slot in slots" :key="slot" type="button" class="adm-chip" :class="{ active: form.time === slot }" @click="form.time = slot">{{ slot }}</button>
-          <span v-if="!slots.length" class="adm-muted adm-small">V tento deň podľa rozvrhu nie je voľný čas – môžete zadať vlastný čas nižšie.</span>
-        </div>
+        <template v-else>
+          <span v-if="dayNote" class="adm-muted adm-small" role="status">{{ dayNote }}</span>
+          <div class="adm-chip-row" style="margin-bottom:.5rem">
+            <button v-for="slot in starts" :key="slot" type="button" class="adm-chip" :class="{ active: form.time === slot }" @click="form.time = slot">{{ slot }}</button>
+            <template v-if="!starts.length">
+              <span class="adm-muted adm-small">{{ slotsKnown ? 'V tento deň podľa rozvrhu nie je voľný čas – môžete zadať vlastný čas nižšie.' : 'Voľné časy sa nepodarilo načítať – môžete zadať vlastný čas nižšie.' }}</span>
+              <button type="button" class="adm-btn is-soft is-sm" @click.prevent="findDay">Nájsť najbližší voľný deň</button>
+            </template>
+          </div>
+        </template>
         <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
           <time-input v-model="form.time" />
           <a-select v-model="form.duration" :options="durations.map(d => ({ value: d, label: minutesLabel(d) }))" aria-label="Dĺžka" />
         </div>
+        <span v-if="outsideFree" class="adm-warn adm-small" role="status">{{ form.time }} – {{ timeEnd }} nie je podľa rozvrhu voľné. Rezervácia sa vytvorí, len ak sa neprekrýva s inou.</span>
       </a-field>
 
-      <hr class="adm-divider" />
-      <a-field label="Vyhľadať uloženého klienta">
-        <div style="position:relative">
-          <input v-model="clientQuery" type="search" placeholder="Meno, e-mail alebo telefón…" @focus="clientOpen = true" @blur="setTimeout(() => clientOpen = false, 150)" />
-          <div v-if="clientOpen && filteredClients.length" class="adm-menu is-down" style="left:0;right:0;max-height:260px;overflow:auto">
-            <button v-for="c in filteredClients" :key="c.id" type="button" @mousedown.prevent="pickClient(c)">
-              <i class="fa-solid fa-user"></i>
-              <span><b>{{ c.name_surname }}</b><br><small class="adm-muted">{{ [c.phone_number, c.email].filter(Boolean).join(' · ') }}</small></span>
-            </button>
-          </div>
-        </div>
-      </a-field>
-      <div class="adm-grid-3">
-        <a-field label="Meno a priezvisko" required><input v-model="form.name_surname" type="text" maxlength="150" /></a-field>
-        <a-field label="E-mail" hint="Ak vyplníte, klientovi príde potvrdenie."><input v-model.trim="form.email" type="email" maxlength="254" /></a-field>
-        <a-field label="Telefón"><input v-model.trim="form.phone" type="tel" maxlength="20" /></a-field>
-      </div>
       <a-field label="Interná poznámka"><textarea v-model="form.note" rows="2" maxlength="200"></textarea></a-field>
       <p v-if="error" class="adm-alert is-error"><i class="fa-solid fa-circle-exclamation"></i> {{ error }}</p>
 
@@ -433,7 +521,6 @@ const NewReservation = defineComponent({
       </template>
     </a-modal>
   `,
-  methods: { setTimeout: (fn, ms) => window.setTimeout(fn, ms) },
 });
 
 /* -------------------------------------------------------------------- list */

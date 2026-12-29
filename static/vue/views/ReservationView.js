@@ -2,11 +2,13 @@ const { defineComponent, ref, reactive, computed, onMounted, onBeforeUnmount, wa
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { normalizeText, phoneHref } from '../utils/formatters.js';
+import { phoneHref } from '../utils/formatters.js';
 import {
   addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
 } from '../utils/booking.js';
 import { forgetChoice, recallChoice, rememberChoice } from '../utils/bookingChoice.js';
+import { lastChoice, useClientChoice } from '../utils/clients.js';
+import { ClientPicker } from '../components/ClientPicker.js';
 import { store, tr, section, canBook, phonesOf } from '../store.js';
 
 // Booking in 3 steps, one on the screen at a time: massage -> day and time -> contact details.
@@ -25,7 +27,7 @@ const stepLocation = (step) => ({ path: PATH, query: step === 1 ? {} : { krok: S
 /** What the client is booking – side card, top of step 3 and the final screen. */
 const BookingSummary = defineComponent({
   name: 'BookingSummary',
-  props: { service: Object, worker: String, date: String, slot: String, email: String, editable: Boolean },
+  props: { service: Object, worker: String, date: String, slot: String, email: String, client: String, editable: Boolean },
   emits: ['change'],
   setup() {
     const { t } = useI18n();
@@ -33,6 +35,10 @@ const BookingSummary = defineComponent({
   },
   template: `
     <dl class="booking-summary">
+      <div v-if="client">
+        <dt>{{ t('client.label') }}</dt>
+        <dd><strong>{{ client }}</strong></dd>
+      </div>
       <div>
         <dt>{{ t('reservation.stepMassage') }}</dt>
         <dd v-if="service">
@@ -62,7 +68,7 @@ const BookingSummary = defineComponent({
 
 export const ReservationView = defineComponent({
   name: 'ReservationView',
-  components: { BookingSummary },
+  components: { BookingSummary, ClientPicker },
   setup() {
     const { t, locale } = useI18n();
     const router = VueRouter.useRouter();
@@ -360,21 +366,28 @@ export const ReservationView = defineComponent({
       return `${localizedBackendMessage(conflict.value, locale.value, t('reservation.failed'))} ${t('reservation.keptData')}`;
     });
 
-    const userOptions = ref([]);
-    const usersError = ref(false);
-    const userSearch = ref('');
-    const userDropdownOpen = ref(false);
-    const selectedUser = ref(null);
-    const filteredUsers = computed(() => {
-      const query = normalizeText(userSearch.value);
-      return query ? userOptions.value.filter((option) => normalizeText(option.name_surname).includes(query)) : userOptions.value;
-    });
+    // Admin: the client may be chosen in step 1 (a phone call starts with the name) or at the end.
+    const clients = ref([]);
+    const clientsLoading = ref(false);
+    const clientsFailed = ref(false);
+    const { client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient, forgetClient } = useClientChoice(form, 'booking-name');
+    const contactShown = computed(() => !store.isSuperuser || contactOpen.value);
+    const lastTime = computed(() => lastChoice(client.value, section('services', []), therapists.value));
+    const lastTimeText = computed(() => (lastTime.value ? `${tr(lastTime.value.service.name)} · ${lastTime.value.worker}` : ''));
+    watch(client, () => { fieldErrors.value = {}; });
+
+    function repeatLast() {
+      const { worker: key, service } = lastTime.value;
+      pickWorker(key);
+      chooseService(service);
+    }
 
     async function loadBootstrap() {
-      usersError.value = false;
+      clientsFailed.value = false;
+      clientsLoading.value = true;
       try {
         const data = await fetchJSON('/api/reservation-bootstrap/');
-        userOptions.value = data.user_options || [];
+        clients.value = data.user_options || [];
         // The answer may come after the client has started typing.
         for (const name of ['name_surname', 'email', 'phone']) {
           if (form[name] || !data.prefill?.[name]) continue;
@@ -383,29 +396,9 @@ export const ReservationView = defineComponent({
         }
       } catch (error) {
         // Only the prefilled contact details are missing – booking still works.
-        usersError.value = true;
+        clientsFailed.value = true;
       }
-    }
-
-    function fillUser(option) {
-      selectedUser.value = option;
-      userSearch.value = '';
-      userDropdownOpen.value = false;
-      form.name_surname = option.name_surname || '';
-      form.email = option.email || '';
-      form.phone = option.phone || '';
-      fieldErrors.value = {};
-    }
-
-    function clearSelectedUser() {
-      selectedUser.value = null;
-      form.name_surname = '';
-      form.email = '';
-      form.phone = '';
-    }
-
-    function onUserFocusOut(event) {
-      if (!event.currentTarget.contains(event.relatedTarget)) userDropdownOpen.value = false;
+      clientsLoading.value = false;
     }
 
     async function openNote() {
@@ -418,7 +411,9 @@ export const ReservationView = defineComponent({
       const errors = {};
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-      if (!form.name_surname.trim()) {
+      if (store.isSuperuser && !client.value) {
+        errors.client = t('client.required');
+      } else if (!form.name_surname.trim()) {
         errors.name_surname = t('reservation.errorNoName');
       } else if (form.name_surname.trim().length > 150) {
         errors.name_surname = t('reservation.errorNameTooLong');
@@ -457,7 +452,7 @@ export const ReservationView = defineComponent({
     }
 
     function focusFirstError() {
-      const el = root.value?.querySelector('#booking-form [aria-invalid="true"]');
+      const el = root.value?.querySelector('.booking-panel [aria-invalid="true"]');
       if (!el) return;
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: 'center' });
@@ -470,6 +465,7 @@ export const ReservationView = defineComponent({
       fieldErrors.value = validateForm();
       if (Object.keys(fieldErrors.value).length) {
         if (fieldErrors.value.note) noteOpen.value = true;
+        if (fieldErrors.value.name_surname || fieldErrors.value.phone) contactOpen.value = true;
         await nextTick();
         focusFirstError();
         return;
@@ -530,7 +526,10 @@ export const ReservationView = defineComponent({
       form.note = '';
       noteOpen.value = false;
       consent.value = false;
-      if (booked.admin) clearSelectedUser();
+      if (booked.admin) {
+        forgetClient();
+        loadBootstrap(); // the new client and the new visit are offered next time
+      }
       result.value = booked;
       router.replace(stepLocation(DONE));
     }
@@ -564,6 +563,10 @@ export const ReservationView = defineComponent({
     // Signing in during the booking: fill in the contact details, the admin gets a longer calendar.
     watch(() => store.isAuthenticated, () => {
       loadBootstrap();
+      if (store.isSuperuser && form.name_surname) { // already typed before signing in
+        client.value = { id: '' };
+        contactOpen.value = true;
+      }
       if (worker.value && store.isSuperuser) loadDays();
     });
 
@@ -656,7 +659,8 @@ export const ReservationView = defineComponent({
       selectedDate, pickDay, slotsLoading, slotsError, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
       withMinutes, conflictText, longDate, shortDate, monthName,
       form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation,
-      userOptions, usersError, loadBootstrap, userSearch, filteredUsers, userDropdownOpen, selectedUser, fillUser, clearSelectedUser, onUserFocusOut,
+      clients, clientsLoading, clientsFailed, loadBootstrap, client, clientQuery, contactOpen, contactShown,
+      pickClient, newClient, editContact, clearClient, lastTimeText, repeatLast,
     };
   },
   template: `
@@ -719,6 +723,13 @@ export const ReservationView = defineComponent({
                 <i class="fa-solid fa-circle-info"></i>
                 <span>{{ tr(booking.notice) }}</span>
               </div>
+
+              <client-picker
+                v-if="store.isSuperuser" id="booking-client" v-model:query="clientQuery" class="booking-client" :lang="locale"
+                :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
+                :repeat="lastTimeText" :hint="t('client.later')"
+                @pick="pickClient" @create="newClient" @clear="clearClient" @repeat="repeatLast" @retry="loadBootstrap"
+              />
 
               <h2>{{ t('reservation.pickWorker') }}</h2>
               <div class="worker-grid" role="group" :aria-label="t('reservation.pickWorker')">
@@ -837,49 +848,22 @@ export const ReservationView = defineComponent({
               <h1 class="booking-title" tabindex="-1">{{ store.isSuperuser ? t('reservation.clientDetails') : t('reservation.details') }}</h1>
               <booking-summary v-if="!wide" :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" editable @change="goStep" />
 
-              <div v-if="store.isSuperuser" class="admin-customer-picker">
-                <label class="field-label" for="booking-client">{{ t('reservation.selectSavedPerson') }}</label>
-                <div v-if="selectedUser" class="user-selected-chip">
-                  <span>{{ selectedUser.name_surname }}</span>
-                  <button type="button" class="user-chip-clear" @click="clearSelectedUser()" :aria-label="t('reservation.clearSelection')">&#x2715;</button>
-                </div>
-                <div v-else-if="usersError" class="stage-error" role="alert">
-                  <p>{{ t('reservation.loadFailed') }}</p>
-                  <button type="button" class="btn btn-secondary-soft" @click="loadBootstrap()">{{ t('reservation.retry') }}</button>
-                </div>
-                <div v-else class="user-search-wrap" @focusout="onUserFocusOut" @keydown.esc="userDropdownOpen = false">
-                  <input
-                    id="booking-client"
-                    v-model.trim="userSearch"
-                    type="text"
-                    :placeholder="t('common.search')"
-                    autocomplete="off"
-                    @focus="userDropdownOpen = true"
-                    @input="userDropdownOpen = true"
-                  />
-                  <div v-if="userDropdownOpen" class="user-dropdown">
-                    <button
-                      v-for="option in filteredUsers"
-                      :key="option.id"
-                      type="button"
-                      class="user-dropdown-item"
-                      @mousedown.prevent
-                      @click="fillUser(option)"
-                    >{{ option.name_surname }}</button>
-                    <div v-if="!filteredUsers.length" class="user-dropdown-empty">{{ t('reservation.noResults') }}</div>
-                  </div>
-                </div>
-              </div>
+              <client-picker
+                v-if="store.isSuperuser" id="booking-client" v-model:query="clientQuery" class="booking-client" :lang="locale"
+                :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
+                :error="fieldErrors.client" editable :editing="contactOpen"
+                @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @retry="loadBootstrap"
+              />
 
               <form id="booking-form" novalidate @submit.prevent="submitReservation()">
-                <label class="field">
+                <label v-if="contactShown" class="field">
                   <span>{{ t('reservation.nameSurname') }}*</span>
-                  <input v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
+                  <input id="booking-name" v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
                     :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
                   <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
                 </label>
 
-                <div class="booking-field-pair">
+                <div v-if="contactShown" class="booking-field-pair">
                   <label class="field">
                     <span>Email{{ store.isSuperuser ? '' : '*' }}</span>
                     <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'" :aria-required="!store.isSuperuser"
@@ -917,7 +901,7 @@ export const ReservationView = defineComponent({
                 </label>
                 <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
 
-                <p class="form-helper">{{ t('reservation.formHint') }}</p>
+                <p v-if="contactShown" class="form-helper">{{ t('reservation.formHint') }}</p>
                 <template v-if="wide">
                   <p v-if="errorText" class="form-error" role="alert">{{ errorText }}</p>
                   <button type="submit" class="btn btn-primary-strong booking-submit" :disabled="submitting">
@@ -929,7 +913,7 @@ export const ReservationView = defineComponent({
 
             <aside v-if="wide" class="booking-aside glass-panel" :aria-label="t('reservation.summaryTitle')">
               <h2>{{ t('reservation.summaryTitle') }}</h2>
-              <booking-summary :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" editable @change="goStep" />
+              <booking-summary :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" :client="client && step === 2 ? form.name_surname : ''" editable @change="goStep" />
               <button v-if="canContinue" type="button" class="btn btn-primary-strong wide-button" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
             </aside>
           </div>

@@ -10,7 +10,6 @@ from django.utils.translation import activate
 from django.utils.translation import gettext_lazy as _
 
 from viewer.models import (
-    AlreadyMadeReservation,
     GalleryPhoto,
     Reservation,
     Review,
@@ -18,6 +17,7 @@ from viewer.models import (
     VoucherPhoto,
 )
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, admin_days_ahead, booking_break, public_lead_days
+from Roman.backend_funcs.clients import client_options
 from Roman.backend_funcs.content import public_content, get_section
 from Roman.backend_funcs.system_config import reload_config
 from Roman.backend_funcs.audit import log_change
@@ -132,15 +132,7 @@ def reservation_bootstrap(request):
     # Saved customers contain personal data – only the admin may see them.
     user_options = []
     if request.user.is_authenticated and request.user.is_superuser:
-        user_options = [
-            {
-                'id': str(user.id),
-                'name_surname': user.name_surname,
-                'email': user.email if user.email else '',
-                'phone': user.phone_number if user.phone_number else '',
-            }
-            for user in AlreadyMadeReservation.objects.all().order_by('name_surname')
-        ]
+        user_options = client_options()
 
     prefill = {
         'name_surname': '',

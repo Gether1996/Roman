@@ -484,9 +484,11 @@ def create_reservation(request):
                    obj=new_reservation, actor_name=name_surname,
                    changes=[change(k, RESERVATION_FIELDS[k], '', v) for k, v in reservation_snapshot(new_reservation).items() if v])
 
-        # Save to AlreadyMadeReservation (using update_or_create for safety)
+        # Save the client for the next time. Only the admin may change a saved contact: in the public form
+        # anybody can use the name of a known client (another contact is then offered as a separate person).
         try:
-            already_created_reservation, created = AlreadyMadeReservation.objects.update_or_create(
+            save_client = AlreadyMadeReservation.objects.update_or_create if is_superuser else AlreadyMadeReservation.objects.get_or_create
+            save_client(
                 name_surname=name_surname,
                 defaults={
                     'email': email if email else None,

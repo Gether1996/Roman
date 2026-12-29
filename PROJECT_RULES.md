@@ -27,6 +27,7 @@ A **massage booking web application** for a massage salon called "Masáže Vlči
 Roman/                   ← Django project package (settings, urls, wsgi, asgi)
   backend_funcs/         ← All API logic split by concern:
     emails.py            ← E-mails about a reservation (all kinds, one function)
+    clients.py           ← Saved clients offered to the admin (contacts, last and next visit)
     general.py           ← Language switching, reviews (add/delete)
     reservation.py       ← Slot checking, booking, approval, cancellation
     settings_view.py     ← Admin schedule config, turned-off days
@@ -83,9 +84,10 @@ Represents a day or time range when a worker is unavailable.
 - Range creation: admin passes `date_from`/`date_to` → a row per day is created.
 
 ### `AlreadyMadeReservation`
-Stores past client contact details for autocomplete on the reservations page.
+Saved clients the admin picks from when creating a reservation.
 - `name_surname` (unique), `email`, `phone_number`
-- Auto-created/updated on each booking via `update_or_create`.
+- A public booking only adds a new name (`get_or_create`) and never changes a saved contact: the form is public, so anybody can use the name of a known client.
+  Only the admin's booking (`update_or_create`) or `/sprava/klienti` changes it.
 
 ### `Review`
 Client reviews per worker.
@@ -167,9 +169,18 @@ still offered is restored and the time is checked again (taken → step 2). Neve
 Cleared after sending and after signing out.
 
 ### Admin booking flow:
-1. Admin uses the same page (today and a longer calendar, saved clients, no consent, email and phone optional). Reservation is
-   created with `active=True`, `status="Schválená"`.
+1. Admin uses the same page (today and a longer calendar, saved clients, no consent, email and phone optional) or "Nová rezervácia" in `/sprava/`.
+   Reservation is created with `active=True`, `status="Schválená"`.
 2. Confirmation email is sent directly to the client.
+
+Both places choose the client with `static/vue/components/ClientPicker.js` (search and state in `utils/clients.js`):
+- The client comes first, in `/reservation/` it may be skipped and chosen in step 3. "Rovnako ako naposledy" fills in the therapist and the service of the last visit, only while
+  both are still offered; nothing changes without a click. A known client takes at most 5 taps after opening the page.
+- Search by name, phone and e-mail: words in any order, without diacritics; `+421 900…` = `0900…`. Matches are marked as text, never as HTML.
+- The list is `user_options` of `GET /api/reservation-bootstrap/` (`client_options()`, always 2 queries), empty for everybody except a superuser. A reservation under a saved name
+  with another e-mail or phone is offered as a separate person, so two people of the same name can be told apart.
+- Never put the name, phone or e-mail in the address or in the storage of the browser.
+- `/sprava/` offers only the starts where the whole service fits; when today is full and nobody has chosen a day, it moves to the nearest free one. Any other time can be still typed.
 
 ### Approval:
 - Via email link: `GET /approve_reservation_mail/<id>/` (no auth required — link-based).
@@ -367,7 +378,7 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 - All string literals shown to users must go through `_()` (Python) or `{% trans %}` (templates).
 - API error messages always have both `message_sk` and `message_en`.
 - Config values are always read from the DB via `reload_config(config)` / `load_config()` at the start of the function — never cached at module load time. Prefer `load_config()`: a parser shared by the module is emptied while a parallel request reloads it.
-- `AlreadyMadeReservation` is always updated via `update_or_create` (keyed by `name_surname`).
+- `AlreadyMadeReservation` (keyed by `name_surname`): the admin uses `update_or_create`, a public booking `get_or_create` (section 5).
 - Reviews: `worker` field is stored **lowercase** (`"roman"` / `"evka"`); `Reservation.worker` is **capitalized** (`"Roman"` / `"Evka"`).
 
 ---

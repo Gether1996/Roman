@@ -74,6 +74,12 @@ export function longDate(iso, lang) {
   return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang)} ${year}` : `${weekday} ${day}. ${month}. ${year}`;
 }
 
+/** '31. 12. 2026' / '31 Dec 2026' */
+export function plainDate(iso, lang) {
+  const [year, month, day] = iso.split('-').map(Number);
+  return lang === 'en' ? `${day} ${monthName(iso, lang, 'short')} ${year}` : `${day}. ${month}. ${year}`;
+}
+
 /** 'št 31. 12.' / 'Thu 31 Dec' */
 export function shortDate(iso, lang) {
   if (!iso) return '';

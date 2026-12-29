@@ -11,7 +11,9 @@ from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils.http import urlsafe_base64_encode
 
 from accounts.models import CustomUser
@@ -188,6 +190,94 @@ class BookingTests(BaseTest):
         response = self.post('/create_reservation/', self.booking(consent=None, email='', phone='', massageName='Vlastná služba'))
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(Reservation.objects.get().active)
+
+
+class SavedClientsTests(BaseTest):
+    """Whom the admin can pick for a new reservation, and who may change the saved contacts."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = Client()
+        self.staff.force_login(self.admin)
+
+    def visit(self, name, email, phone, days, **fields):
+        start = datetime.combine(datetime.now().date() + timedelta(days=days), time(10))
+        data = {'worker': 'Roman', 'status': 'Schválená', 'active': True, 'massage_name': '60 min masáž', **fields}
+        return Reservation.objects.create(name_surname=name, email=email, phone_number=phone,
+                                          datetime_from=start, datetime_to=start + timedelta(hours=1), **data)
+
+    def options(self):
+        return self.staff.get('/api/reservation-bootstrap/').json()['user_options']
+
+    def test_only_the_superuser_gets_the_clients(self):
+        AlreadyMadeReservation.objects.create(name_surname='Tajná Anna', email='tajna@test.sk', phone_number='0900111222')
+        self.visit('Tajná Anna', 'ina@test.sk', '0911222333', -3)
+        person = Client()
+        person.force_login(CustomUser.objects.create(email='klient@test.sk', username='klient@test.sk', is_staff=True))
+        for client in (Client(), person):
+            response = client.get('/api/reservation-bootstrap/')
+            self.assertEqual(response.json()['user_options'], [])
+            for secret in ('Tajn', 'tajna@', 'ina@', '0900111222', '0911222333'):
+                self.assertNotIn(secret, response.content.decode())
+        self.assertEqual(len(self.options()), 2)
+
+    def test_public_booking_does_not_change_a_saved_contact(self):
+        AlreadyMadeReservation.objects.create(name_surname='Ján Test', email='pravy@test.sk', phone_number='0900000001')
+        self.assertEqual(self.post('/create_reservation/', self.booking()).status_code, 200)
+        saved = AlreadyMadeReservation.objects.get()
+        self.assertEqual((saved.email, saved.phone_number), ('pravy@test.sk', '0900000001'))
+        self.assertEqual({(o['name_surname'], o['email']) for o in self.options()}, {('Ján Test', 'pravy@test.sk'), ('Ján Test', 'jan@test.sk')})
+
+    def test_public_booking_saves_a_new_client(self):
+        self.post('/create_reservation/', self.booking())
+        saved = AlreadyMadeReservation.objects.get()
+        self.assertEqual((saved.name_surname, saved.email, saved.phone_number), ('Ján Test', 'jan@test.sk', '0900123456'))
+
+    def test_admin_may_change_a_saved_contact(self):
+        AlreadyMadeReservation.objects.create(name_surname='Ján Test', email='stary@test.sk', phone_number='0900000001')
+        self.assertEqual(self.post('/create_reservation/', self.booking(), client=self.staff).status_code, 200)
+        self.assertEqual(AlreadyMadeReservation.objects.get().email, 'jan@test.sk')
+
+    def test_people_with_the_same_name_are_offered_apart(self):
+        AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna@test.sk', phone_number='0900 123 456')
+        self.visit('Anna Nová', 'ANNA@test.sk', '+421 900 123 456', -10)  # the same contact, written differently
+        self.visit('Anna Nová', '', '', -5)  # booked by the admin without a contact
+        self.visit('Anna Nová', 'druha@test.sk', '0911 222 333', -2, worker='Evka', massage_name='45 min masáž')
+        self.visit('Niekto Zmazaný', 'x@test.sk', '0911 000 000', -1)  # not a saved client any more
+        options = self.options()
+        self.assertEqual([(o['email'], o['phone'], o['last']['worker']) for o in options],
+                         [('druha@test.sk', '0911 222 333', 'Evka'), ('anna@test.sk', '0900 123 456', 'Roman')])
+        self.assertEqual(options[1]['last']['date'], (datetime.now().date() - timedelta(days=5)).isoformat())
+        self.assertEqual(len({o['id'] for o in options}), 2)
+
+    def test_last_and_next_visit(self):
+        for name in ('Bez návštevy', 'Dávna', 'Zajtrajšia'):
+            AlreadyMadeReservation.objects.create(name_surname=name)
+        self.visit('Dávna', None, None, -40)
+        self.visit('Dávna', None, None, -30, massage_name='90 min masáž')
+        self.visit('Dávna', None, None, -1, status='Zrušená zákazníkom', active=False)
+        self.visit('Zajtrajšia', None, None, 9)
+        self.visit('Zajtrajšia', None, None, 1)
+        options = self.options()
+        self.assertEqual([o['name_surname'] for o in options], ['Zajtrajšia', 'Dávna', 'Bez návštevy'])
+        day = lambda days: (datetime.now().date() + timedelta(days=days)).isoformat()
+        self.assertEqual((options[0]['last'], options[0]['next']['date']), (None, day(1)))
+        self.assertEqual(options[1]['last'], {'date': day(-30), 'time': '10:00', 'service': '90 min masáž', 'duration': 60, 'worker': 'Roman'})
+        self.assertEqual((options[1]['next'], options[2]['last'], options[2]['next']), (None, None, None))
+
+    def test_number_of_queries_does_not_grow_with_clients(self):
+        def queries():
+            with CaptureQueriesContext(connection) as context:
+                self.options()
+            return len(context)
+
+        AlreadyMadeReservation.objects.create(name_surname='Klient 0')
+        self.visit('Klient 0', None, None, -1)
+        before = queries()
+        for number in range(1, 30):
+            AlreadyMadeReservation.objects.create(name_surname=f'Klient {number}')
+            self.visit(f'Klient {number}', f'k{number}@test.sk', None, -number)
+        self.assertEqual(queries(), before)
 
 
 class ApproveLinkTests(BaseTest):

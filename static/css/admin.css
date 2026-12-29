@@ -201,6 +201,9 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 .adm-empty p { margin: 0 0 .8rem; }
 .adm-muted { color: var(--a-muted); }
 .adm-small { font-size: .82rem; }
+.adm-client + .adm-grid-3 { margin-top: 1rem; }
+.adm-times { scroll-margin-top: 5rem; }
+.adm-warn { color: var(--a-amber); font-weight: 600; }
 .adm-loading { padding: 3rem; text-align: center; color: var(--a-muted); }
 
 /* ---------- stats ---------- */
@@ -415,7 +418,7 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
   .adm-topbar, .adm-topbar-right { gap: .5rem; }
   .adm-topbar-title i { display: none; }
   .adm-card-head, .adm-card-body { padding-left: 1rem; padding-right: 1rem; }
-  .adm-modal-backdrop { padding: 0; align-items: stretch; }
+  .adm-modal-backdrop { padding: 0; } /* not stretched: a long form would run out of its white background */
   .adm-modal, .adm-modal.is-wide { width: 100%; border-radius: 0; min-height: 100vh; }
   .adm-modal-foot { position: sticky; bottom: 0; border-radius: 0; }
   .adm-modal-foot .adm-btn.is-primary { flex: 1 1 45%; }
