@@ -1,18 +1,10 @@
-<!DOCTYPE html>
-<html lang="sk">
-<head>
-    {% include '_standalone_head.html' %}
-    <title>Chyba – Masáže Vlčince</title>
-</head>
-<body>
-<main class="card">
-    <div class="icon err"><i class="fa-solid fa-triangle-exclamation"></i></div>
+{% extends 'page_base.html' %}
+{% block title %}{{ message }}{% endblock %}
+{% block content %}
     <h1>{{ message }}</h1>
     {% if detail %}<p>{{ detail }}</p>{% endif %}
     <div class="actions">
-        <a class="btn btn-primary" href="/">Späť na úvodnú stránku</a>
-        {% if show_admin_link %}<a class="btn btn-soft" href="/all_reservations/">Prehľad rezervácií</a>{% endif %}
+      {% if show_admin_link %}<a class="btn btn-main" href="/all_reservations/" rel="noreferrer">Prehľad rezervácií</a>{% endif %}
+      <a class="btn {% if show_admin_link %}btn-soft{% else %}btn-main{% endif %}" href="/" rel="noreferrer">Úvodná stránka</a>
     </div>
-</main>
-</body>
-</html>
+{% endblock %}

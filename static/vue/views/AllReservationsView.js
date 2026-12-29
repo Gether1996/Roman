@@ -3,6 +3,7 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
+import { tellApproved } from '../utils/approval.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 export const AllReservationsView = defineComponent({
@@ -172,12 +173,12 @@ export const AllReservationsView = defineComponent({
       }
 
       try {
-        await fetchJSON('/approve_reservation/', {
+        const response = await fetchJSON('/approve_reservation/', {
           method: 'POST',
           body: JSON.stringify({ id: reservation.id }),
         });
-        store.notify(t('admin.approvedDone'));
         loadReservations(pagination.current_page);
+        tellApproved(t, response, { phone: reservation.phone_number, email: reservation.email });
       } catch (error) {
         showFailure(error);
       }
@@ -299,6 +300,7 @@ export const AllReservationsView = defineComponent({
     }
 
     watch(filters, queueReload, { deep: true });
+    watch(() => store.isSuperuser, () => loadReservations(1)); // signed in here, e.g. after a link from an e-mail
     onMounted(() => {
       cardsQuery.addEventListener('change', onWidthChange);
       loadReservations(1);
@@ -351,7 +353,8 @@ export const AllReservationsView = defineComponent({
 
       <div v-if="!store.isSuperuser" class="glass-panel centered-copy">
         <p>{{ t('common.unauthorized') }}</p>
-        <router-link class="btn btn-primary-strong" to="/">{{ t('common.backHome') }}</router-link>
+        <button v-if="!store.isAuthenticated" type="button" class="btn btn-primary-strong" @click="store.openAuth('login')">{{ t('nav.login') }}</button>
+        <router-link v-else class="btn btn-primary-strong" to="/">{{ t('common.backHome') }}</router-link>
       </div>
 
       <template v-else>

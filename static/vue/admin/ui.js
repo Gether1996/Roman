@@ -171,6 +171,17 @@ export function toastError(error, fallback) {
   toast(errorMessage(error, fallback), 'error', 6000);
 }
 
+/** After an approval: did the confirmation really reach the client? */
+export function toastApproved(response, phone) {
+  if (response.client_email === 'sent') {
+    toast('Rezervácia bola schválená, klientovi odišlo potvrdenie.');
+  } else if (response.client_email === 'failed') {
+    toast(`Rezervácia je schválená, ale e-mail sa klientovi nepodarilo odoslať. ${phone ? `Zavolajte mu na ${phone} alebo ho` : 'V detaile rezervácie ho'} pošlite znova.`, 'error', 12000);
+  } else {
+    toast(`Rezervácia bola schválená. Klient nemá e-mail${phone ? `, zavolajte mu na ${phone}` : ''}.`, 'success', 8000);
+  }
+}
+
 const swalBase = {
   confirmButtonColor: '#0f7e7a',
   cancelButtonText: 'Zrušiť',

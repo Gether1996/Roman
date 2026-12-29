@@ -511,7 +511,7 @@ export const ReservationView = defineComponent({
       };
       let failure = null;
       try {
-        await fetchJSON('/create_reservation/', {
+        const answer = await fetchJSON('/create_reservation/', {
           method: 'POST',
           body: JSON.stringify({
             massageName: booked.service.backend_name,
@@ -526,6 +526,7 @@ export const ReservationView = defineComponent({
             consent: needsConsent.value ? consent.value : undefined,
           }),
         });
+        booked.mail = answer.client_email;
       } catch (error) {
         failure = error.data || {};
       }
@@ -620,6 +621,13 @@ export const ReservationView = defineComponent({
       }
     }
 
+    /** Never promises an e-mail that did not go out. */
+    const doneText = computed(() => {
+      if (result.value?.mail === 'failed') return t('reservation.doneMailFailed');
+      if (result.value?.mail === 'limited') return t('reservation.doneMailLimited');
+      return tr(booking.value.success_message);
+    });
+
     /** The final screen without the name and e-mail, those are not kept. */
     function restoreSent() {
       const sent = route.query.krok === DONE && recallSent();
@@ -696,7 +704,7 @@ export const ReservationView = defineComponent({
       daysLoaded, daysLoading, daysError, retryDays, noTerm, calendarDays, calendarTitle, page, lastPage, weekdayNames,
       selectedDate, pickDay, slotsLoading, slotsError, timesHeight, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
       withMinutes, conflictText, dayDate, longDate, shortDate, monthName,
-      form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation,
+      form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation, doneText,
       clients, clientsLoading, clientsFailed, loadBootstrap, client, clientQuery, contactOpen, contactShown,
       pickClient, newClient, editContact, clearClient, lastTimeText, repeatLast,
     };
@@ -709,8 +717,9 @@ export const ReservationView = defineComponent({
         <div v-if="step === DONE" class="booking-done">
           <span class="booking-done-icon"><i class="fa-solid" :class="result.admin ? 'fa-check' : 'fa-paper-plane'" aria-hidden="true"></i></span>
           <h1 class="booking-title" tabindex="-1">{{ result.admin ? t('reservation.doneCreated') : t('reservation.donePending') }}</h1>
-          <p v-if="!result.admin">{{ tr(booking.success_message) }}</p>
+          <p v-if="!result.admin">{{ doneText }}</p>
           <p v-else-if="result.name">{{ result.name }}</p>
+          <p v-if="result.admin && result.mail === 'failed'" class="booking-done-warning">{{ t('reservation.doneAdminMailFailed') }}</p>
           <booking-summary :service="result.service" :worker="result.worker" :date="result.date" :slot="result.slot" :email="result.admin ? '' : result.email" />
           <div v-if="!result.admin" class="booking-done-contact">
             <p v-if="contact.address">

@@ -1,7 +1,7 @@
 const { defineComponent, ref, reactive, computed, watch, nextTick, onMounted } = Vue;
 
 import {
-  api, ui, toast, toastError, confirmDialog, promptDialog, errorMessage,
+  api, ui, toast, toastApproved, toastError, confirmDialog, promptDialog, errorMessage,
   fmtDate, fmtDateTime, relativeDay, weekday, todayISO, addDaysISO, plural, formatPrice, minutesLabel, STATUS_META,
 } from '../ui.js';
 import { adminComponents } from '../components.js';
@@ -100,8 +100,7 @@ const ReservationDetail = defineComponent({
       const r = reservation.value;
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' }))) return;
       try {
-        await api.post('/approve_reservation/', { id: r.id });
-        toast('Rezervácia bola schválená.');
+        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
         await load();
         emit('changed');
       } catch (error) { toastError(error); }
@@ -422,11 +421,12 @@ const NewReservation = defineComponent({
       if (!form.time) { error.value = 'Vyberte čas začiatku.'; return; }
       saving.value = true;
       try {
-        await api.post('/create_reservation/', {
+        const data = await api.post('/create_reservation/', {
           selectedDate: form.date, timeSlot: form.time, duration: Number(form.duration), massageName: form.massage_name,
           nameSurname: form.name_surname.trim(), email: form.email.trim(), phone: form.phone.trim(), worker: form.worker, note: form.note.trim(),
         });
-        toast(form.email ? 'Rezervácia bola vytvorená a klientovi bolo odoslané potvrdenie.' : 'Rezervácia bola vytvorená.');
+        if (data.client_email === 'failed') toast('Rezervácia je vytvorená, ale potvrdenie sa klientovi nepodarilo odoslať. Pošlite ho znova v detaile rezervácie.', 'error', 12000);
+        else toast(data.client_email === 'sent' ? 'Rezervácia bola vytvorená a klientovi bolo odoslané potvrdenie.' : 'Rezervácia bola vytvorená.');
         emit('created');
         emit('close');
       } catch (err) {
@@ -611,8 +611,7 @@ export const ReservationsView = defineComponent({
     async function approve(r) {
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`, confirm: 'Schváliť' }))) return;
       try {
-        await api.post('/approve_reservation/', { id: r.id });
-        toast('Rezervácia bola schválená.');
+        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
         load(meta.page);
       } catch (error) { toastError(error); }
     }

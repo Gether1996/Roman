@@ -173,7 +173,8 @@ TIME_ZONE = 'UTC'
    On `409 TIME_SLOT_TAKEN` the client returns to step 2 on the same day with fresh times; the filled details stay.
 5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link, and an e-mail to the client that the reservation was received and waits.
 6. The confirmation screen (`?krok=hotovo`) replaces step 3; the choices are cleared, so Back cannot send the booking again.
-   It survives a reload in the same tab (`booking_sent` in `sessionStorage`: therapist, massage, day and time, never the name, email or phone) and
+   It never promises an e-mail that did not go out (`client_email` of the answer: `failed`, `limited`).
+   It survives a reload in the same tab (`booking_sent` in `sessionStorage`: therapist, massage, day, time and `client_email`, never the name, email or phone) and
    is forgotten when a new reservation starts or the account changes.
 
 The step is in the address, personal data never. The summary shows only what is already chosen. The footer is hidden in steps 2 and 3, the cookie notice is not.
@@ -199,9 +200,16 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - `/sprava/` offers only the starts where the whole service fits; when today is full and nobody has chosen a day, it moves to the nearest free one. Any other time can be still typed.
 
 ### Approval:
-- Via email link: `GET /approve_reservation_mail/<id>/` (no auth required — link-based).
+- Via email link: `/approve_reservation_mail/<id>/?t=<signed token>` (no auth required — link-based), page `approved_reservation.html`.
+  **Opening it (GET, HEAD) changes nothing**, mail scanners open links too; only the button (POST with the CSRF token) approves, and the page never sends the form by itself.
+  The server checks the token (90 days) again on POST. An old link without a token works only for reservations without `consent_at`; without a valid token or a signed-in
+  admin the page shows no name, phone, e-mail or note. Always the present time of the reservation, a past one is said and may still be approved.
+  The approval is one conditional `UPDATE`, so a double click sends one e-mail and a cancellation made meanwhile stays.
+- The address of that page has the token in it: never cached, `Referrer-Policy: no-referrer`. Only while the page has the form it is `same-origin`,
+  because with `no-referrer` browsers send `Origin: null` and the CSRF check refuses the form.
 - Via admin UI: `POST /approve_reservation/` (superuser only).
-- On approval: `active=True`, `status="Schválená"`, confirmation email sent to client.
+- On approval: `active=True`, `status="Schválená"`, confirmation email sent to client. Every place then says the truth about it (`client_email`, section 11):
+  sent / failed (phone and "send it again") / the client has no e-mail.
 - A cancelled reservation is never approved (`409 ALREADY_CANCELLED`): its time may be taken again.
 
 ### Cancellation:
@@ -287,8 +295,12 @@ Hours stored as `HH:MM` strings.
 - Phones, address, map and e-mail come from the content section `contact`, never hardcode them.
 - Text from people is escaped in HTML, one line in the subject (name at most 40 characters); links are only http(s), tel and mailto. The internal note never gets in.
 - A failure of a template or of the sending never breaks saving, approving or cancelling: only the kind, the reservation id and the type of the error are logged, never the content or the signed link.
+- When somebody has to know how it ended, use `email_client(kind, reservation)`: `sent`, `failed` or `none` (no address). `create_reservation` and `approve_reservation` return it as
+  `client_email`; never tell anybody an e-mail was sent without it.
+- `received` goes to one address (letter case aside) at most 5 times in 24 hours, counted from `Reservation.created_at` without the admin's bookings (`limited`).
+  The limit never stops the reservation, the e-mail for the salon or a confirmation, and the client sees no error.
 - Emails sent in these situations:
-  - **New user reservation** (`new`) → to salon admin, with `.ics`.
+  - **New user reservation** (`new`) → to salon admin, with `.ics`. Its button only opens the page with the second step (section 9).
   - **New user reservation** (`received`) → to the client: received, still waits for confirmation. No calendar link or `.ics` (the time is not certain) and nothing typed
     into the form (name, phone, note), because the form is public and the address is not verified. It must not look like the confirmation.
   - **Admin creates reservation**, **reservation approved**, **confirmation sent again** (`confirmed`) → to client (if email provided), with `.ics`.
@@ -314,6 +326,8 @@ Hours stored as `HH:MM` strings.
 - Images: logo `mandala-logo.webp`, homepage background `mandala-bg.webp`; the big `mandala.png` is only for `og:image`. Built-in therapist photos are at most 1200 px, the `-mini` ones 200 px. Homepage on a first visit stays under 2 MB.
 - `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
+- Pages outside the Vue app (`approved_reservation.html`, `error.html`, later 404 and 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,
+  no scripts, icons, session or database, so it can be rendered without a request (`lang` = `sk`/`en`).
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
 - JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).
 - `scripts.js` contains shared utilities (including `switchLanguage()`).
@@ -353,6 +367,7 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 | `/` | `homepage` | Public |
 | `/reservation/` | `reservation` | Public |
 | `/profile/` | `profile` (ProfileView.js) | Public, the list only after signing in |
+| `/approve_reservation_mail/<id>/` | `approve_reservation_mail` | The signed link from the e-mail |
 | `/nove-heslo/` | `vue_app` (NewPasswordView.js) | Public, needs the link from the e-mail |
 | `/all_reservations/` | `all_reservations` | Superuser |
 | `/settings_view/` | `settings` | Superuser |

@@ -4,6 +4,7 @@ const { useI18n } = VueI18n;
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
 import { loadFullCalendar } from '../utils/assets.js';
+import { tellApproved } from '../utils/approval.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 export const CalendarAdminView = defineComponent({
@@ -92,8 +93,8 @@ export const CalendarAdminView = defineComponent({
       if (!result.isConfirmed) return;
 
       try {
-        await fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: event.id }) });
-        store.notify(t('admin.approvedDone'));
+        const response = await fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: event.id }) });
+        await tellApproved(t, response, { phone, email });
       } catch (error) {
         await window.Swal.fire({
           icon: 'error',

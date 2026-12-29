@@ -1,6 +1,6 @@
 const { defineComponent, ref, computed, onMounted } = Vue;
 
-import { api, ui, toast, toastError, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
+import { api, ui, toast, toastApproved, toastError, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
 import { escapeHtml } from '../../utils/formatters.js';
@@ -42,8 +42,7 @@ export const DashboardView = defineComponent({
     async function approve(r) {
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}${r.email ? '<br><small>Klientovi príde potvrdzovací e-mail.</small>' : ''}`, confirm: 'Schváliť' }))) return;
       try {
-        await api.post('/approve_reservation/', { id: r.id });
-        toast('Rezervácia bola schválená.');
+        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
         load();
       } catch (error) { toastError(error); }
     }

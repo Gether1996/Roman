@@ -1,16 +1,19 @@
 import configparser
 import logging
+from datetime import datetime
 
 from django.conf import settings
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.http import JsonResponse
+from django.middleware.csrf import CsrfViewMiddleware
 from django.shortcuts import render
+from django.utils.decorators import decorator_from_middleware
 from django.utils.translation import activate
-from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from Roman.backend_funcs.content import get_content
 from Roman.backend_funcs.system_config import reload_config
 from Roman.backend_funcs.audit import log_change, reservation_label
-from Roman.backend_funcs.emails import send_reservation_email
+from Roman.backend_funcs.emails import email_client, one_line, phone_link, term_parts
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, check_approve_token, prepare_reservation_data
 from viewer.models import Reservation
 
@@ -115,49 +118,83 @@ def get_all_reservations_data(request):
     return JsonResponse(response_data, safe=False)
 
 
+class _ApproveCsrf(CsrfViewMiddleware):
+    """The same check as everywhere else, only a refused click gets our page with the button instead of the English 403 of Django."""
+
+    def _reject(self, request, reason):
+        request.csrf_refused = True
+
+
+@csrf_exempt  # checked by _ApproveCsrf
+@decorator_from_middleware(_ApproveCsrf)
 def approve_reservation_mail(request, reservation_id):
-    """Approve a reservation from the link in the notification e-mail.
+    """The page behind the link in the notification e-mail.
 
-    Works with one click exactly like before. Security: new e-mails carry a
-    signed token, so reservations can't be approved by guessing IDs. Links from
-    e-mails sent before this change (no token) keep working for reservations
-    created before the change (those have no consent timestamp).
+    Opening it changes nothing (mail scanners open links too), only the button (POST) approves. Security: e-mails carry
+    a signed token, so reservations can't be approved by guessing IDs. Links from e-mails sent before the token existed keep
+    working for reservations created before it (those have no consent timestamp), but show nothing about the client.
     """
-    token = request.GET.get('t') or request.POST.get('t') or ''
+    token = request.GET.get('t') or ''
+    response = _approve_page(request, reservation_id, token)
+    # The address has the signed token in it. "no-referrer" would make browsers send "Origin: null" with the form and the CSRF
+    # check would refuse it, so the page with the form keeps the address on this website only.
+    response['Referrer-Policy'] = 'same-origin' if getattr(response, 'has_form', False) else 'no-referrer'
+    return response
 
+
+def _approve_page(request, reservation_id, token):
+    trusted = request.user.is_authenticated and request.user.is_superuser or check_approve_token(reservation_id, token)
     try:
         reserv = Reservation.objects.get(id=reservation_id)
     except Reservation.DoesNotExist:
-        return render(request, 'error.html', {'message': 'Rezervácia sa nenašla.'}, status=404)
-
-    allowed = (
-        (request.user.is_authenticated and request.user.is_superuser)
-        or check_approve_token(reservation_id, token)
-        or (not token and reserv.consent_at is None)  # legacy link from an older e-mail
-    )
-
-    if not allowed:
         return render(request, 'error.html', {
-            'message': 'Odkaz na schválenie je neplatný alebo vypršal.',
-            'detail': 'Prihláste sa ako administrátor a schváľte rezerváciu v administrácii.',
+            'message': 'Rezervácia sa nenašla',
+            'detail': 'Mohla byť medzitým vymazaná.',
+            'show_admin_link': True,
+        }, status=404)
+
+    if not trusted and (token or reserv.consent_at is not None):  # without a token: legacy link from an older e-mail
+        return render(request, 'error.html', {
+            'message': 'Odkaz na schválenie neplatí',
+            'detail': 'Rezerváciu nájdete v prehľade rezervácií. Po prihlásení ju tam môžete schváliť.',
             'show_admin_link': True,
         }, status=403)
 
+    refused = getattr(request, 'csrf_refused', False)
+    context = {'just_approved': False}
+    if request.method == 'POST' and not refused:
+        # In one step, so a double click cannot send two e-mails and a cancellation made meanwhile is never overwritten
+        context['just_approved'] = bool(Reservation.objects.filter(id=reserv.id, active=False).exclude(status__in=CANCELLED_STATUSES)
+                                        .update(active=True, status='Schválená'))
+        reserv.refresh_from_db()
+        if context['just_approved']:
+            log_change(request, 'approve', 'reservation', 'Schválená rezervácia (odkazom z e-mailu): ' + reservation_label(reserv),
+                       obj=reserv, actor_name='Odkaz zo schvaľovacieho e-mailu')
+            context['mail'] = email_client('confirmed', reserv)
+
     cancelled = reserv.status in CANCELLED_STATUSES
-    context = {'reservation': prepare_reservation_data(reserv), 'token': token, 'cancelled': cancelled}
-
-    if request.method in ('GET', 'POST') and not reserv.active and not cancelled:
-        reserv.active = True
-        reserv.status = 'Schválená'
-        reserv.save()
-        log_change(request, 'approve', 'reservation', 'Schválená rezervácia (odkazom z e-mailu): ' + reservation_label(reserv),
-                   obj=reserv, actor_name='Odkaz zo schvaľovacieho e-mailu')
-        send_reservation_email('confirmed', reserv)
-        context['reservation'] = prepare_reservation_data(reserv)
-        context['just_approved'] = True
-
-    context['approved'] = reserv.active
-    return render(request, 'approved_reservation.html', context)
+    waiting = not cancelled and not reserv.active
+    context.update({
+        'cancelled': cancelled,
+        'cancelled_by_client': reserv.status == CANCELLED_STATUSES[0],
+        'approved': reserv.active and not cancelled,
+        'unverified': refused and waiting,
+        'past': reserv.datetime_to < datetime.now(),
+        'term': term_parts(reserv.datetime_from, reserv.datetime_to, reserv.worker),
+        'service': one_line(reserv.massage_name) or 'Masáž',
+        'has_email': bool(reserv.email),
+        'client': {
+            'name': one_line(reserv.name_surname),
+            'phone': one_line(reserv.phone_number),
+            'phone_link': phone_link(reserv.phone_number),
+            'email': one_line(reserv.email),
+            'note': one_line(reserv.special_request),
+            'reason': one_line(reserv.cancellation_reason) if cancelled else '',
+        } if trusted else None,
+    })
+    response = render(request, 'approved_reservation.html', context)
+    response.has_form = waiting
+    return response
 
 
 @ensure_csrf_cookie

@@ -11,7 +11,7 @@ from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import change, diff_dicts, diff_snapshots, log_change, reservation_label, reservation_snapshot, RESERVATION_FIELDS, SECTION_LABELS, config_label
 
 from Roman.backend_funcs.content import booking_enabled, find_service, get_section, salon_location
-from Roman.backend_funcs.emails import send_reservation_email
+from Roman.backend_funcs.emails import email_client, send_reservation_email
 
 LOCAL_TZ = ZoneInfo('Europe/Bratislava')
 
@@ -31,6 +31,7 @@ DEFAULT_PUBLIC_LEAD_DAYS = 2      # customers can't book today + tomorrow (defau
 DEFAULT_ADMIN_DAYS_AHEAD = 180
 APPROVE_SALT = 'approve-reservation'
 CANCELLED_STATUSES = ('Zrušená zákazníkom', 'Zrušená Masérom')
+RECEIVED_EMAILS_PER_DAY = 5  # for one address, see received_email_allowed
 
 
 def slot_blocking_reservations(**filters):
@@ -41,6 +42,13 @@ def slot_blocking_reservations(**filters):
     for either therapist blocks the slot. Pass only date/time filters.
     """
     return Reservation.objects.filter(**filters).exclude(status__in=CANCELLED_STATUSES)
+
+
+def received_email_allowed(reservation):
+    """Anybody can type any address into the public form, so the e-mail "received" goes to one address at most
+    5 times in 24 hours, this reservation included. Bookings made by the admin do not count."""
+    recent = Reservation.objects.filter(email__iexact=reservation.email, created_at__gt=datetime.now() - timedelta(hours=24))
+    return recent.exclude(user__is_superuser=True).count() <= RECEIVED_EMAILS_PER_DAY
 
 
 def _settings_int(key, default, minimum=0, maximum=10000):
@@ -503,13 +511,14 @@ def create_reservation(request):
         # A failed e-mail is only logged: neither the reservation nor the other e-mail depends on it
         if note == 'user':
             send_reservation_email('new', new_reservation)
-            send_reservation_email('received', new_reservation)
+            client_email = email_client('received', new_reservation) if received_email_allowed(new_reservation) else 'limited'
         else:
-            send_reservation_email('confirmed', new_reservation)
+            client_email = email_client('confirmed', new_reservation)
 
         return JsonResponse({
             'status': 'success',
             'reservation_id': str(new_reservation.id),
+            'client_email': client_email,  # sent / failed / none (no address) / limited
             'message_sk': 'Rezervácia bola úspešne vytvorená',
             'message_en': 'Reservation created successfully'
         })
@@ -927,8 +936,7 @@ def approve_reservation(request):
             log_change(request, 'approve', 'reservation', 'Schválená rezervácia: ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
-            send_reservation_email('confirmed', reservation)
-            return JsonResponse({'status': 'success'})
+            return JsonResponse({'status': 'success', 'client_email': email_client('confirmed', reservation)})
         except Reservation.DoesNotExist:
             return JsonResponse({'status': 'error'})
     return JsonResponse({'status': 'error', 'message': _('Zlý request')})

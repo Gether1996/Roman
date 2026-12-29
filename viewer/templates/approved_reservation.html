@@ -1,43 +1,38 @@
-<!DOCTYPE html>
-<html lang="sk">
-<head>
-    {% include '_standalone_head.html' %}
-    <title>Schválenie rezervácie – Masáže Vlčince</title>
-</head>
-<body>
-<main class="card">
-    {% if cancelled %}
-        <div class="icon err"><i class="fa-solid fa-ban"></i></div>
-        <h1>Rezervácia je zrušená</h1>
-        <p>Túto rezerváciu už nie je možné schváliť.</p>
-    {% elif approved %}
-        <div class="icon ok"><i class="fa-solid fa-check"></i></div>
-        <h1>{% if just_approved %}Rezervácia bola schválená{% else %}Rezervácia je už schválená{% endif %}</h1>
-        {% if just_approved and reservation.email %}<p>Klientovi bol odoslaný potvrdzovací e-mail.</p>{% endif %}
-    {% else %}
-        <div class="icon warn"><i class="fa-solid fa-hourglass-half"></i></div>
-        <h1>Schváliť rezerváciu?</h1>
-        <p>Po schválení sa klientovi odošle potvrdzovací e-mail.</p>
+{% extends 'page_base.html' %}
+{# The answer to "Schváliť rezerváciu" in the e-mail for the salon. Without `client` (an old link without a signature) nothing about the person. #}
+{% block title %}Schválenie rezervácie{% endblock %}
+{% block state %}{% if cancelled %}<span class="state off">Zrušená</span>{% elif approved %}<span class="state">Schválená</span>{% else %}<span class="state">Čaká</span>{% endif %}{% endblock %}
+{% block content %}
+    <h1>{% if cancelled %}Rezervácia je zrušená{% elif just_approved %}Rezervácia je schválená{% elif approved %}Rezervácia je už schválená{% else %}Schváliť rezerváciu?{% endif %}</h1>
+    {% if unverified %}<p class="notice bad" role="alert">Rezervácia ešte nie je schválená, stránka medzitým vypršala. Ťuknite na tlačidlo znova. Ak to nepomôže, schváľte ju v prehľade rezervácií.</p>{% endif %}
+    {% if cancelled %}<p>{% if cancelled_by_client %}Zrušil ju klient.{% else %}Zrušil ju salón.{% endif %} Schváliť sa už nedá.</p>{% endif %}
+    {% if approved and not just_approved %}<p>Netreba nič robiť.</p>{% endif %}
+    {% if just_approved %}
+    {% if mail == 'sent' %}<p role="status">Klientovi sme poslali potvrdenie{% if client %} na {{ client.email }}{% endif %}.</p>
+    {% elif mail == 'failed' %}<p class="notice bad" role="alert">E-mail s potvrdením sa klientovi nepodarilo odoslať. {% if client.phone %}Zavolajte mu, alebo ho pošlite znova v prehľade rezervácií.{% else %}Pošlite ho znova v prehľade rezervácií.{% endif %}</p>
+    {% else %}<p class="notice" role="status">Klient nemá e-mail, potvrdenie mu nepríde.{% if client.phone %} Zavolajte mu.{% endif %}</p>{% endif %}
     {% endif %}
-    <dl>
-        <dt>Terapeut</dt><dd>{{ reservation.worker }}</dd>
-        <dt>Klient</dt><dd>{{ reservation.name_surname }}</dd>
-        <dt>Dátum</dt><dd>{{ reservation.date }}</dd>
-        <dt>Čas</dt><dd>{{ reservation.slot }}</dd>
-        <dt>Služba</dt><dd>{{ reservation.massage_name|default:"–" }}</dd>
-        <dt>E-mail</dt><dd>{{ reservation.email|default:"–" }}</dd>
-        <dt>Telefón</dt><dd>{{ reservation.phone_number|default:"–" }}</dd>
-        {% if reservation.special_request %}<dt>Poznámka</dt><dd>{{ reservation.special_request }}</dd>{% endif %}
-    </dl>
+    <p class="date">{{ term.date }}</p>
+    <p class="time">{{ term.time }}</p>
+    <p class="what">{{ service }} · {{ term.worker }}</p>
+    {% if client %}
+    <p class="who">{{ client.name }}</p>
+    {% if client.phone_link %}<a class="tel" href="{{ client.phone_link }}">{{ client.phone }}</a>{% elif client.phone %}<p>{{ client.phone }}</p>{% endif %}
+    {% elif not cancelled %}
+    <p class="small">Meno a telefón klienta uvidíte po prihlásení v prehľade rezervácií.</p>
+    {% endif %}
+    {% if past and not cancelled and not approved %}<p class="notice">Tento termín už prebehol. Schváliť sa dá aj tak.</p>{% endif %}
     <div class="actions">
-        {% if not approved and not cancelled %}
-            <form method="post">{% csrf_token %}
-                <input type="hidden" name="t" value="{{ token }}">
-                <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Schváliť rezerváciu</button>
-            </form>
-        {% endif %}
-        <a class="btn btn-soft" href="/all_reservations/">Prehľad rezervácií</a>
+      {% if not approved and not cancelled %}
+      <form method="post">{% csrf_token %}<button type="submit" class="btn btn-main">Schváliť rezerváciu</button></form>
+      {% endif %}
+      <a class="btn {% if approved or cancelled %}btn-main{% else %}btn-soft{% endif %}" href="/all_reservations/" rel="noreferrer">Prehľad rezervácií</a>
     </div>
-</main>
-</body>
-</html>
+    {% if not approved and not cancelled or client.note or client.reason %}
+    <div class="more small">
+      {% if client.note %}<p>Poznámka klienta: {{ client.note }}</p>{% endif %}
+      {% if client.reason %}<p>Dôvod zrušenia: {{ client.reason }}</p>{% endif %}
+      {% if not approved and not cancelled %}<p>{% if not has_email %}Klient nemá e-mail, potvrdenie mu nepríde.{% elif client %}Po schválení odíde potvrdenie na {{ client.email }}.{% else %}Po schválení odíde klientovi potvrdenie.{% endif %}</p>{% endif %}
+    </div>
+    {% endif %}
+{% endblock %}

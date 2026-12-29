@@ -2970,6 +2970,7 @@ form > .booking-submit { margin-top: 1rem; padding-inline: 2rem; }
 /* After sending */
 .booking-done { max-width: 34rem; margin: 0 auto; padding: 1rem 0 2rem; text-align: center; }
 .booking-done > p { margin: 0 0 1rem; line-height: 1.6; text-wrap: balance; }
+.booking-done-warning { padding: .8rem 1.1rem; border-radius: var(--radius-sm); background: var(--danger-soft); color: #9c2a4b; font-weight: 600; }
 .booking-done-icon {
   display: inline-flex; align-items: center; justify-content: center; width: 3.6rem; height: 3.6rem; margin-bottom: .9rem;
   border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 1.4rem;

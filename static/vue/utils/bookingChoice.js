@@ -36,6 +36,7 @@ function recall(key) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(text(saved.date)) && addDays(saved.date, 0) === saved.date ? saved.date : '';
   return {
     role: text(saved.role),
+    mail: text(saved.mail),
     worker: text(saved.worker),
     service: text(saved.service),
     date,
@@ -45,8 +46,8 @@ function recall(key) {
 
 export const recallChoice = () => recall(STORAGE_KEY);
 
-/** The sent reservation for the final screen; a client who lost it could book the same massage twice. */
-export const rememberSent = ({ role, worker, service, date, slot }) => write(SENT_KEY, { role, worker, service, date, slot });
+/** The sent reservation for the final screen (`mail` = whether the e-mail went out, `client_email` of the answer); a client who lost it could book the same massage twice. */
+export const rememberSent = ({ role, worker, service, date, slot, mail }) => write(SENT_KEY, { role, worker, service, date, slot, mail });
 export const forgetSent = () => forget(SENT_KEY);
 export function recallSent() {
   const saved = recall(SENT_KEY);

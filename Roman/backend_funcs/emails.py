@@ -72,7 +72,8 @@ def email_link(address):
     return 'mailto:' + quote(address, safe='@') if address else ''
 
 
-def _term(start, end, worker):
+def term_parts(start, end, worker):
+    """The day with its name and the times, the same in the e-mails and on the page behind the link."""
     return {
         'date': f'{DAYS_SK[start.weekday()]} {start.day}. {start.month}. {start.year}',
         'date_en': f'{DAYS_EN[start.weekday()]} {start.day} {MONTHS_EN[start.month - 1]} {start.year}',
@@ -130,8 +131,8 @@ def build_reservation_email(kind, reservation, previous=None):
     context = {
         **{key: texts.get(key) for key in ('state', 'heading', 'heading_en', 'lead', 'cancelled', 'unverified')},
         'subject': subject,
-        'term': _term(start, reservation.datetime_to, reservation.worker),
-        'previous': _term(*previous) if previous else None,
+        'term': term_parts(start, reservation.datetime_to, reservation.worker),
+        'previous': term_parts(*previous) if previous else None,
         'service': service,
         'service_en': service_en,
         'contact': contact_details(get_section('contact'), reservation.worker),
@@ -177,3 +178,10 @@ def send_reservation_email(kind, reservation, previous=None):
         logger.error('Reservation e-mail "%s" for reservation %s failed: %s %s', kind, reservation.pk, type(exc).__name__,
                      getattr(exc, 'smtp_code', ''))
         return False
+
+
+def email_client(kind, reservation):
+    """The same for the one who has to know how it ended: 'sent', 'failed', or 'none' when there is no address."""
+    if not reservation.email:
+        return 'none'
+    return 'sent' if send_reservation_email(kind, reservation) else 'failed'
