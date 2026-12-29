@@ -6,6 +6,7 @@ import { AppNavbar } from './components/AppNavbar.js';
 import { AuthModal } from './components/AuthModal.js';
 import { SiteFooter } from './components/SiteFooter.js';
 import { CookieBanner } from './components/CookieBanner.js';
+import { SiteToast } from './components/SiteToast.js';
 import { HomeView } from './views/HomeView.js';
 import { ReservationView } from './views/ReservationView.js';
 import { ProfileView } from './views/ProfileView.js';
@@ -121,7 +122,7 @@ router.afterEach((to) => updateTitle(to));
 
 const AppRoot = defineComponent({
   name: 'AppRoot',
-  components: { AppNavbar, AuthModal, SiteFooter, CookieBanner },
+  components: { AppNavbar, AuthModal, SiteFooter, CookieBanner, SiteToast },
   setup() {
     const route = VueRouter.useRoute();
     const isAdmin = computed(() => route.path.startsWith('/sprava'));
@@ -139,6 +140,7 @@ const AppRoot = defineComponent({
       <site-footer />
       <auth-modal />
       <cookie-banner />
+      <site-toast />
     </div>
   `,
 });

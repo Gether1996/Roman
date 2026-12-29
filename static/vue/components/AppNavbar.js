@@ -175,10 +175,9 @@ export const AppNavbar = defineComponent({
               <button ref="accountButton" class="user-menu-trigger nav-account-trigger" @click="toggleUserMenu()" :aria-expanded="userMenuOpen"
                       :aria-label="store.isAuthenticated && store.user.name ? store.user.name + ' – ' + t('nav.account') : t('nav.account')">
                 <i class="fa-solid fa-user-circle"></i>
-                <span class="nav-account-label">{{ store.isAuthenticated ? (store.user.name || t('nav.account')) : t('nav.account') }}</span>
                 <i class="fa-solid fa-chevron-down" :class="{ rotated: userMenuOpen }"></i>
               </button>
-              <div class="user-menu-dropdown" v-if="userMenuOpen" @click.stop>
+              <div class="user-menu-dropdown" :class="{ open: userMenuOpen, 'is-guest': !store.isAuthenticated }">
                 <template v-if="store.isAuthenticated">
                   <div class="user-menu-header">
                     <strong>{{ store.user.name }} {{ store.user.surname }}</strong>

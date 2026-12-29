@@ -384,9 +384,11 @@ export const ReservationView = defineComponent({
         const data = await fetchJSON('/api/reservation-bootstrap/');
         userOptions.value = data.user_options || [];
         // The answer may come after the client has started typing.
-        form.name_surname = form.name_surname || data.prefill?.name_surname || '';
-        form.email = form.email || data.prefill?.email || '';
-        form.phone = form.phone || data.prefill?.phone || '';
+        for (const name of ['name_surname', 'email', 'phone']) {
+          if (form[name] || !data.prefill?.[name]) continue;
+          form[name] = data.prefill[name];
+          clearFieldError(name);
+        }
       } catch (error) {
         // Only the prefilled contact details are missing – booking still works.
         usersError.value = true;

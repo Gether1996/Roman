@@ -53,7 +53,7 @@ static/                  ← CSS, JS, FontAwesome, images
 - Custom user model: `accounts.CustomUser` (extends `AbstractUser`).
 - Login field is **email** (not username). Username field exists but is not unique.
 - `AUTH_USER_MODEL = 'accounts.CustomUser'`
-- Fields: `email` (unique), `name`, `surname`, `phone_number`, `username` (not unique).
+- Fields: `email` (unique), `name`, `surname`, `phone_number`, `username` (not unique; registration stores the first 30 characters of the e-mail, never look users up by it).
 
 ---
 
@@ -258,7 +258,8 @@ Hours stored as `HH:MM` strings.
 
 - **Bootstrap 5** for layout and components.
 - **jQuery 3.6** for DOM manipulation and AJAX.
-- **SweetAlert2** for all user-facing alerts, confirmations, and notifications.
+- **SweetAlert2** for all user-facing alerts, confirmations, and notifications. A short success message that needs no answer: `store.notify(text)` (`SiteToast.js`, announced by screen readers).
+- Colours of `.btn` variants are set once in `vue-app.css` through `--btn-text`, `--btn-line` and Bootstrap's `--bs-btn-*-bg`; do not add `:hover` colours per page.
 - **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid).
 - **FontAwesome** (self-hosted) for icons.
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).

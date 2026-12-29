@@ -3,6 +3,8 @@ const { reactive } = Vue;
 import { fetchJSON } from './utils/api.js';
 import { dropForeignChoice } from './utils/bookingChoice.js';
 
+let noticeTimer = null;
+
 export const store = reactive({
   isBootstrapped: false,
   isAuthenticated: false,
@@ -20,6 +22,7 @@ export const store = reactive({
   homeMedia: { gallery: true, vouchers: true },
   authModalMode: null, // login, register, forgot
   authEmail: '',
+  notice: '',
   get role() {
     if (this.isSuperuser) return 'admin';
     return this.isAuthenticated ? 'client' : 'guest';
@@ -43,6 +46,16 @@ export const store = reactive({
   },
   closeAuth() {
     this.authModalMode = null;
+  },
+  /** Short confirmation that disappears by itself. It waits for a closing window and the
+   *  returning focus, a screen reader could miss a change made at the same moment. */
+  notify(message) {
+    clearTimeout(noticeTimer);
+    this.notice = '';
+    noticeTimer = setTimeout(() => {
+      this.notice = message;
+      noticeTimer = setTimeout(() => { this.notice = ''; }, 5000);
+    }, 300);
   },
 });
 

@@ -182,6 +182,8 @@ a[x-apple-data-detectors] {
   align-items: center;
   gap: 0.45rem;
   width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0.55rem 0.95rem;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.75);
@@ -313,39 +315,62 @@ a[x-apple-data-detectors] {
   justify-content: center;
   gap: 0.65rem;
   transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  /* Bootstrap colours hover, focus and pressed buttons from these variables. The text keeps
+     the colour of the variant; each variant below sets only its own backgrounds. */
+  --btn-text: var(--text);
+  --btn-line: transparent;
+  --bs-btn-hover-color: var(--btn-text);
+  --bs-btn-active-color: var(--btn-text);
+  --bs-btn-hover-border-color: var(--btn-line);
+  --bs-btn-active-border-color: var(--btn-line);
 }
 
-.btn:hover {
-  transform: none;
+.btn:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
 }
 
 .btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-  transform: none;
+  opacity: 1;
+  background: #e6e4dc;
+  color: #55636a;
+  border-color: transparent;
 }
 
 .btn-primary-strong {
-  background: linear-gradient(135deg, var(--brand), var(--brand-deep));
-  color: white;
+  --btn-text: #fff;
+  --bs-btn-hover-bg: var(--brand-deep);
+  --bs-btn-active-bg: #084240;
+  background: var(--brand) linear-gradient(135deg, transparent, var(--brand-deep));
+  color: var(--btn-text);
   box-shadow: none;
 }
 
 .btn-secondary-soft {
+  --btn-line: var(--brand);
+  --bs-btn-hover-bg: #fff;
+  --bs-btn-active-bg: #e0eeec;
   background: rgba(255, 255, 255, 0.84);
-  color: var(--text);
+  color: var(--btn-text);
   border: 1px solid rgba(30, 44, 47, 0.08);
 }
 
 .btn-ghost {
+  --btn-line: rgba(30, 44, 47, 0.2);
+  --bs-btn-hover-bg: rgba(30, 44, 47, 0.06);
+  --bs-btn-active-bg: rgba(30, 44, 47, 0.12);
   background: transparent;
-  color: var(--muted);
+  color: #55636a;
   border: 1px solid rgba(30, 44, 47, 0.08);
 }
 
 .btn-danger-soft {
+  --btn-text: #9c2a4b;
+  --btn-line: rgba(184, 59, 94, 0.4);
+  --bs-btn-hover-bg: rgba(184, 59, 94, 0.18);
+  --bs-btn-active-bg: rgba(184, 59, 94, 0.24);
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--btn-text);
   border: 1px solid rgba(184, 59, 94, 0.16);
 }
 
@@ -885,10 +910,6 @@ a[x-apple-data-detectors] {
   justify-content: center;
 }
 
-.nav-account-label {
-  display: none;
-}
-
 .user-menu-trigger:hover {
   background: rgba(255, 255, 255, 0.95);
   border-color: rgba(30, 44, 47, 0.12);
@@ -916,9 +937,14 @@ a[x-apple-data-detectors] {
   z-index: 60;
 }
 
+.user-menu-dropdown:not(.open) {
+  display: none;
+}
+
 .user-menu-header {
   padding: 0.8rem 1rem;
   display: grid;
+  overflow-wrap: anywhere;
   gap: 0.2rem;
 }
 
@@ -1157,7 +1183,7 @@ a[x-apple-data-detectors] {
 }
 .auth-shell { z-index: 1300; } /* above the cookie notice, which would cover the buttons on a phone */
 .modal-card.auth-card h2 { padding-right: 3.2rem; font-size: 2.1rem; line-height: 1.1; }
-.auth-card button:focus-visible, .new-password .btn:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.auth-card button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .auth-card .btn, .new-password .btn { min-height: 2.9rem; }
 .auth-card p { margin: 0 0 1rem; line-height: 1.55; }
 .auth-card .auth-muted { color: var(--muted); }
@@ -1432,9 +1458,10 @@ a[x-apple-data-detectors] {
 }
 
 .calendar-shell .fc-button-primary:disabled {
-  background-color: var(--brand) !important;
-  border-color: var(--brand) !important;
-  opacity: 0.5 !important;
+  background-color: #e6e4dc !important;
+  border-color: #e6e4dc !important;
+  color: #55636a !important;
+  opacity: 1 !important;
 }
 
 /* Column headers (Mon, Tue…) */
@@ -1826,9 +1853,16 @@ a[x-apple-data-detectors] {
 }
 
 .btn.active {
+  --btn-text: #fff;
+  --btn-line: var(--brand-deep);
+  --bs-btn-active-bg: var(--brand-deep);
   background: var(--brand);
-  color: #fff;
+  color: var(--btn-text);
   border-color: var(--brand);
+}
+
+.btn.active:hover {
+  background: var(--brand-deep);
 }
 
 .res-table-wrap {
@@ -1992,15 +2026,15 @@ a[x-apple-data-detectors] {
   border: 0;
   cursor: pointer;
   font-size: 0.85rem;
-  transition: opacity 0.15s, transform 0.15s;
+  transition: transform 0.15s;
   margin-right: 0;
   flex-shrink: 0;
 }
 
-.btn-icon:hover { opacity: 0.8; transform: scale(1.08); }
+.btn-icon:hover { transform: scale(1.08); }
 
 .btn-icon--ok   { background: rgba(15, 126, 122, 0.12); color: var(--brand); }
-.btn-icon--warn { background: rgba(217, 119,  6, 0.12); color: #d97706; }
+.btn-icon--warn { background: rgba(217, 119,  6, 0.12); color: #b45309; }
 .btn-icon--note { background: rgba(30,  44,  47, 0.08); color: var(--muted); }
 .btn-icon--send { background: rgba(15, 126, 122, 0.12); color: var(--brand); }
 .btn-icon--del  { background: rgba(184, 59,  94, 0.1);  color: var(--danger); }
@@ -2524,21 +2558,45 @@ a[x-apple-data-detectors] {
     width: 100%;
   }
 
+  /* The account is a part of the open menu, no second tap to unfold it */
   .user-menu-trigger {
-    width: 100%;
-    justify-content: space-between;
+    display: none;
   }
 
-  .nav-account-label {
-    display: inline;
-    margin-right: auto;
-  }
-
-  .user-menu-dropdown {
+  .user-menu-dropdown,
+  .user-menu-dropdown:not(.open) {
+    display: block;
     position: static;
-    margin-top: 0.5rem;
     box-shadow: none;
     border: 1px solid var(--line);
+  }
+
+  .user-menu-dropdown.is-guest {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+  }
+
+  .is-guest .user-menu-item {
+    justify-content: center;
+    min-height: 3rem;
+    padding: 0.5rem;
+    border: 1px solid rgba(15, 126, 122, 0.35);
+    border-radius: 999px;
+    color: var(--brand-deep);
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+
+  .is-guest .user-menu-item i {
+    display: none;
+  }
+
+  /* The cookie notice would cover the end of the menu; it comes back when the menu closes */
+  .app-shell:has(.nav-panel.open) .cookie-banner {
+    display: none;
   }
 
   .settings-grid {
@@ -2956,6 +3014,7 @@ a[x-apple-data-detectors] {
 .promo-star { color: #e9c46a; font-size: .75rem; margin-bottom: -.2rem; filter: drop-shadow(0 0 4px rgba(233, 196, 106, .8)); }
 .promo-banner.promo-style-highlight { background: var(--brand); border-color: var(--brand); color: #fff; }
 .promo-banner.promo-style-highlight .btn-secondary-soft { background: #fff; color: var(--brand-deep); border-color: #fff; }
+.promo-banner.promo-style-highlight .btn:focus-visible, .promo-banner.promo-style-festive .btn:focus-visible { outline-color: #fff; }
 
 .site-notice, .booking-notice {
   display: flex; align-items: flex-start; gap: .6rem; margin-top: 1rem;
@@ -3030,6 +3089,19 @@ a[x-apple-data-detectors] {
 
 .profile-danger-zone { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 2.5rem; padding: 1rem 1.2rem; border: 1px dashed var(--line); border-radius: 18px; color: var(--muted); font-size: .9rem; }
 .profile-danger-zone a { color: var(--brand); margin-left: .3rem; }
+
+/* Short confirmation under the menu (store.notify); taps go through it, an open menu covers it */
+.site-toast { position: fixed; left: 1rem; right: 1rem; z-index: 45; display: flex; justify-content: center; pointer-events: none; }
+.site-toast p {
+  display: flex; align-items: center; gap: .6rem; margin: 0; padding: .75rem 1.25rem; border-radius: 999px;
+  background: var(--text); color: #fff; font-weight: 600; font-size: .95rem; box-shadow: var(--shadow);
+}
+.site-toast i { color: #8fd6d1; }
+.toast-enter-active, .toast-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(-6px); }
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter-active, .toast-leave-active { transition: none; }
+}
 
 /* Loading and error states */
 

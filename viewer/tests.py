@@ -314,6 +314,38 @@ class AuditLogTests(BaseTest):
         self.assertIn('Pokročilá správa dát', entry.summary)
 
 
+class RegistrationTests(BaseTest):
+    PASSWORD = 'dlhe-heslo-1'
+
+    def register(self, **overrides):
+        data = {'name': 'Alžbeta', 'surname': 'Testovacia', 'email': 'klient@test.sk', 'phone_number': '0900 123 456',
+                'password': self.PASSWORD, 'consent': True}
+        return self.post('/registration/', {**data, **overrides}, Client())
+
+    def test_long_email_can_register_and_sign_in(self):
+        email = 'alzbeta.kralovicova-novotna@velmidlhadomena.example.com'
+        self.assertEqual(self.register(email=email).status_code, 200)
+        user = CustomUser.objects.get(email=email)
+        self.assertLessEqual(len(user.username), 30)
+        # the same first 30 characters are still another account
+        self.assertEqual(self.register(email=email + '.sk').status_code, 200)
+        self.assertEqual(self.post('/login_api/', {'email': email, 'password': self.PASSWORD}).status_code, 200)
+        self.assertEqual(self.client.get('/api/bootstrap/').json()['user']['email'], email)
+
+    def test_too_long_values_are_explained(self):
+        for field, limit, text in (('name', 30, 'Meno a priezvisko môžu mať najviac 30 znakov.'),
+                                   ('surname', 30, 'Meno a priezvisko môžu mať najviac 30 znakov.'),
+                                   ('phone_number', 30, 'Telefónne číslo je príliš dlhé.')):
+            response = self.register(**{field: '1' * (limit + 1)})
+            self.assertEqual((response.status_code, response.json()['message_sk']), (400, text))
+            self.assertTrue(response.json()['message_en'])
+        response = self.register(email='a' * 250 + '@b.sk')
+        self.assertEqual((response.status_code, response.json()['message_sk']), (400, 'E-mail je príliš dlhý.'))
+        self.assertFalse(CustomUser.objects.filter(is_superuser=False).exists())
+        longest = {'name': 'Ž' * 30, 'surname': 'Ž' * 30, 'phone_number': '1' * 30, 'email': 'a' * 249 + '@b.sk'}
+        self.assertEqual(self.register(**longest).status_code, 200)
+
+
 @patch('Roman.backend_funcs.password_reset._in_background', lambda func, *args: func(*args))
 class PasswordResetTests(BaseTest):
     PASSWORD = 'stare-heslo-1'

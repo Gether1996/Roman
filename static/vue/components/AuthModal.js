@@ -130,6 +130,7 @@ export const AuthModal = defineComponent({
         }
         await store.bootstrap();
         closeModal();
+        store.notify(t(submitted === 'login' ? 'auth.successLogin' : 'auth.successRegister'));
       } catch (error) {
         formError.value = localizedBackendMessage(error.data, store.language, t('auth.failed'));
       } finally {

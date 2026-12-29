@@ -65,6 +65,14 @@ def registration(request):
             if not re.match(email_pattern, email):
                 return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát emailu.', 'message_en': 'Invalid email format.'}, status=400)
 
+            # The database refuses longer values
+            if len(email) > 254:
+                return JsonResponse({'status': 'error', 'message_sk': 'E-mail je príliš dlhý.', 'message_en': 'Email is too long.'}, status=400)
+            if len(name) > 30 or len(surname) > 30:
+                return JsonResponse({'status': 'error', 'message_sk': 'Meno a priezvisko môžu mať najviac 30 znakov.', 'message_en': 'First name and surname can have at most 30 characters each.'}, status=400)
+            if len(phone_number) > 30:
+                return JsonResponse({'status': 'error', 'message_sk': 'Telefónne číslo je príliš dlhé.', 'message_en': 'Phone number is too long.'}, status=400)
+
             if not json_data.get('consent'):
                 return JsonResponse({'status': 'error', 'message_sk': 'Pre registráciu je potrebný súhlas s podmienkami a spracovaním osobných údajov.', 'message_en': 'Please accept the terms and privacy policy to register.'}, status=400)
 
@@ -79,7 +87,7 @@ def registration(request):
             user = CustomUser.objects.create(
                 name=name,
                 surname=surname,
-                username=email,
+                username=email[:30],  # not used for signing in, the column has 30 characters
                 email=email,
                 password=make_password(password),
                 phone_number=phone_number,
