@@ -1,0 +1,1 @@
+{% for phone in contact.phones %}{% if contact.phones|length > 1 and phone.label %}{{ phone.label }} {% endif %}{% if phone.link %}<a href="{{ phone.link }}" style="color:#0f7e7a;font-weight:bold;text-decoration:underline;white-space:nowrap;">{{ phone.number }}</a>{% else %}{{ phone.number }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}

@@ -1,0 +1,42 @@
+{% autoescape off %}{{ heading }}
+{% if lead %}{{ lead }}
+{% endif %}
+{{ term.date }}
+{{ term.time }}
+{% if previous %}Pôvodne: {{ previous.date }}, {{ previous.time }}, {{ previous.worker }}
+{% endif %}{% if waiting %}Rezervácia ešte čaká na potvrdenie.
+{% endif %}{% if message %}
+Správa od salónu / Message from the salon:
+{{ message }}
+
+{% endif %}{{ service }} · {{ term.worker }}
+{{ contact.address }}
+{% if contact.maps_url %}Mapa: {{ contact.maps_url }}
+{% endif %}
+{% if calendar_url %}Pridať do Google kalendára: {{ calendar_url }}
+Apple a Outlook: otvorte prílohu rezervacia.ics.
+{% elif cancelled %}Vybrať nový termín: {{ booking_url }}
+{% endif %}{% if previous or cancelled %}Ak ste si pôvodný termín uložili do kalendára, vymažte ho.
+{% endif %}
+{% if contact.phones %}{% if cancelled %}Termín si môžete dohodnúť aj telefonicky:{% else %}Potrebujete zmenu? Zavolajte:{% endif %} {% include 'email_phones.txt' %}
+{% endif %}
+--
+
+{{ heading_en }}
+{{ term.date_en }}, {{ term.time }}, {{ service_en }}, {{ term.worker }}.
+{% if previous %}Previously: {{ previous.date_en }}, {{ previous.time }}, {{ previous.worker }}.
+{% endif %}{% if waiting %}It is still awaiting confirmation.
+{% endif %}{% if contact.address %}{{ contact.address }}.
+{% endif %}{% if cancelled %}Choose another time: {{ booking_url }}
+{% if contact.phones %}Or call {% include 'email_phones.txt' %}
+{% endif %}{% elif contact.phones %}Need a change? Call {% include 'email_phones.txt' %}
+{% endif %}{% if calendar_url %}Add to Google Calendar: {{ calendar_url }}
+Apple and Outlook: open the attached file.
+{% endif %}{% if previous or cancelled %}If you saved the original time in your calendar, please delete it.
+{% endif %}
+--
+
+Rezervované {{ created }}{% if not unverified %} na meno {{ name }}{% if phone %}, {{ phone }}{% endif %}{% if email %}, {{ email }}{% endif %}{% endif %}.
+{% if note and not unverified %}Vaša poznámka: {{ note }}
+{% endif %}Na tento e-mail neodpovedajte.{% if contact.email %} {% if unverified %}Ak ste si rezerváciu nerobili, dajte nám vedieť na{% else %}Napísať nám môžete na{% endif %} {{ contact.email }}.{% endif %}
+{% endautoescape %}

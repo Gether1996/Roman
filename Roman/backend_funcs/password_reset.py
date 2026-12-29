@@ -27,6 +27,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from accounts.models import CustomUser
 from Roman.backend_funcs.audit import log_change
 from Roman.backend_funcs.content import get_section
+from Roman.backend_funcs.emails import contact_details
 from Roman.backend_funcs.reservation import site_url
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,7 @@ def _send_link(user, contact):
     try:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         link = f'{site_url()}{RESET_PATH}#{uid}.{default_token_generator.make_token(user)}'
-        context = {'link': link, 'contact': contact}
+        context = {'link': link, 'state': 'Účet', 'contact': contact_details(contact)}
         message = EmailMultiAlternatives(
             subject='Nové heslo / New password',
             body=render_to_string('password_reset_email.txt', context),

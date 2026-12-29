@@ -9,14 +9,16 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils.http import urlsafe_base64_encode
 
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
+from Roman.backend_funcs import emails
 from Roman.backend_funcs.reservation import approve_token
-from viewer.models import AlreadyMadeReservation, AuditLog, GalleryPhoto, Reservation, SiteContentRevision, TurnedOffDay, VoucherPhoto
+from viewer.models import AlreadyMadeReservation, AuditLog, GalleryPhoto, Reservation, SiteContent, SiteContentRevision, TurnedOffDay, VoucherPhoto
 
 
 def _config_copy():
@@ -307,7 +309,8 @@ class ReservationNotesTests(BaseTest):
         self.reservation.refresh_from_db()
         self.assertEqual((self.reservation.status, self.reservation.personal_note, self.reservation.cancellation_reason),
                          ('Zrušená Masérom', 'INTERNE', 'Ochorel som, <b>ozvem</b> sa'))
-        self.assertEqual(self.html().count('Ochorel som, &lt;b&gt;ozvem&lt;/b&gt; sa'), 1)
+        self.assertIn('Ochorel som, &lt;b&gt;ozvem&lt;/b&gt; sa', self.html())
+        self.assertEqual(mail.outbox[-1].body.count('Ochorel som, <b>ozvem</b> sa'), 1)
         self.assertNotIn('INTERNE', self.html())
 
     def test_empty_message_changes_no_note(self):
@@ -315,7 +318,7 @@ class ReservationNotesTests(BaseTest):
         self.reservation.refresh_from_db()
         self.assertEqual((self.reservation.personal_note, self.reservation.cancellation_reason), ('INTERNE', ''))
         self.assertNotIn('INTERNE', self.html())
-        self.assertNotIn('Dôvod zrušenia', self.html())
+        self.assertNotIn('Správa od salónu', self.html())
 
     def test_too_long_message_is_refused_not_cut(self):
         response = self.cancel('ž' * 255)
@@ -369,7 +372,242 @@ class ReservationNotesTests(BaseTest):
         self.assertEqual(client.delete('/deactivate_reservation/', json.dumps(data), content_type='application/json').status_code, 400)
         data['reason'] = 'Ochorel som'
         self.assertEqual(client.delete('/deactivate_reservation/', json.dumps(data), content_type='application/json').status_code, 200)
-        self.assertEqual(self.html().count('Ochorel som'), 1)
+        self.assertEqual(mail.outbox[-1].body.count('Ochorel som'), 1)
+
+
+@override_settings(SITE_URL='https://web.test/', MAIN_EMAIL='salon@test.sk')
+class ReservationEmailTests(BaseTest):
+    """What the client and the salon get by e-mail; every kind goes through the action that sends it."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.admin)
+        self.reservation = Reservation.objects.create(
+            name_surname='Anna Nováková', email='anna@test.sk', phone_number='0900 123 456', massage_name='60 min masáž', worker='Roman',
+            status='Schválená', active=True, special_request='Bolí ma chrbát', personal_note='INTERNE', created_at=datetime(2026, 12, 29, 14, 47),
+            datetime_from=datetime(2099, 1, 15, 10), datetime_to=datetime(2099, 1, 15, 11))  # Thursday
+
+    def set(self, **fields):
+        Reservation.objects.update(**fields)
+
+    def waiting(self):
+        self.set(status='Čaká sa schválenie', active=False)
+
+    def parts(self):
+        """The last e-mail: subject, text and HTML; checks what holds for all of them."""
+        message = mail.outbox[-1]
+        html, kind = message.alternatives[0]
+        self.assertEqual((len(message.alternatives), kind, len(message.to)), (1, 'text/html', 1))
+        self.assertNotRegex(message.subject, r'[\r\n]')
+        self.assertNotIn('INTERNE', message.subject + message.body + html + str(message.attachments))
+        self.assertNotRegex(html, r'<img|fonts\.googleapis|gradient|\{[#%]')
+        for colour in ('#0b5755', '#fffaf4', '#efe8dc'):  # the common frame
+            self.assertIn(f'background:{colour}', html)
+        links = [link.replace('&amp;', '&') for link in re.findall(r'href="([^"]*)"', html)]
+        for link in links:
+            self.assertRegex(link, r'^(https?://|tel:\+?\d+$|mailto:)')
+            if link.startswith('http'):
+                self.assertIn(link, message.body)  # the whole address is in the text part too
+        self.assertNotRegex(message.body, r'&(amp|lt|gt|quot|#)')
+        return message.subject, message.body, html
+
+    def attachments(self):
+        return [(name, kind.split(';')[0]) for name, _, kind in mail.outbox[-1].attachments]
+
+    def approve_by_link(self):
+        return Client().get(f'/approve_reservation_mail/{self.reservation.id}/?t={approve_token(self.reservation.id)}')
+
+    def cancel(self, note=''):
+        return self.client.delete('/deactivate_reservation_by_admin/', json.dumps({'id': self.reservation.id, 'note': note}),
+                                  content_type='application/json')
+
+    def move(self, **changes):
+        return self.post(f'/api/admin/reservations/{self.reservation.id}/update/', {'notify': True, **changes})
+
+    def assertAll(self, needles, *haystacks):
+        for needle in needles:
+            for haystack in haystacks:
+                self.assertIn(needle, haystack)
+
+    def test_confirmation_is_the_same_from_every_place(self):
+        seen = set()
+        for prepare, send in ((self.waiting, lambda: self.post('/approve_reservation/', {'id': self.reservation.id})),
+                              (self.waiting, self.approve_by_link),
+                              (lambda: None, lambda: self.post('/resend_confirmation/', {'id': self.reservation.id}))):
+            prepare()
+            self.assertEqual(send().status_code, 200)
+            subject, text, html = self.parts()
+            self.assertEqual((subject, mail.outbox[-1].to), ('Rezervácia potvrdená: št 15. 1. o 10:00 / Confirmed', ['anna@test.sk']))
+            self.assertEqual(self.attachments(), [('rezervacia.ics', 'text/calendar')])
+            seen.add(text)
+        self.assertEqual((len(mail.outbox), len(seen)), (3, 1))
+        self.assertAll(['Rezervácia je potvrdená', 'štvrtok 15. 1. 2099', '10:00 – 11:00', '60 min masáž · Roman', 'Matice Slovenskej 6, Vlčince, 010 08 Žilina',
+                        'Pridať do Google kalendára', 'Potrebujete zmenu? Zavolajte: ', '+421 902 442 280', 'Your reservation is confirmed.',
+                        'Thursday 15 January 2099, 10:00 – 11:00, 60 min massage, Roman.', 'Need a change? Call ', 'rezervacia.ics',
+                        'Rezervované 29. 12. 2026 o 14:47 na meno Anna Nováková, 0900 123 456, anna@test.sk.', 'Vaša poznámka: Bolí ma chrbát',
+                        'Na tento e-mail neodpovedajte.', 'salonaminask@gmail.com'], text, html)
+        for absent in ('+421 948 953 841', 'Pôvodne', 'čaká na potvrdenie', 'Správa od salónu', 'vymažte'):
+            self.assertNotIn(absent, text + html)
+
+    def test_admin_booking_is_confirmed_to_the_client(self):
+        self.post('/create_reservation/', self.booking(note='INTERNE'))
+        subject, text, _ = self.parts()
+        self.assertRegex(subject, r'^Rezervácia potvrdená: po \d+\. \d+\. o 10:00 / Confirmed$')
+        self.assertEqual(mail.outbox[-1].to, ['jan@test.sk'])
+        self.assertNotIn('Vaša poznámka', text)
+        self.post('/create_reservation/', self.booking(email='', timeSlot='14:00'))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_change_shows_the_previous_time(self):
+        self.assertTrue(self.move(date='2099-01-16', time_from='14:30', worker='Evka').json()['mail_sent'])
+        subject, text, html = self.parts()
+        self.assertEqual(subject, 'Zmena rezervácie: pi 16. 1. o 14:30 / Changed')
+        self.assertEqual((mail.outbox[-1].to, self.attachments()), (['anna@test.sk'], [('rezervacia.ics', 'text/calendar')]))
+        self.assertAll(['Vaša rezervácia sa zmenila', 'piatok 16. 1. 2099', '14:30 – 15:30', 'Pôvodne: štvrtok 15. 1. 2099, 10:00 – 11:00, Roman',
+                        'Previously: Thursday 15 January 2099, 10:00 – 11:00, Roman.', '60 min masáž · Evka', '+421 948 953 841',
+                        'Ak ste si pôvodný termín uložili do kalendára, vymažte ho.', 'please delete it.'], text, html)
+        self.assertNotIn('čaká na potvrdenie', text + html)
+        self.waiting()
+        self.move(time_from='16:00')
+        _, text, html = self.parts()
+        self.assertAll(['Rezervácia ešte čaká na potvrdenie.', 'It is still awaiting confirmation.'], text, html)
+        self.move(time_from='17:00', notify=False)
+        self.move(name_surname='Anna Malá')
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_cancellation_by_the_salon(self):
+        self.cancel('Ochorel som.\nZavolám <i>zajtra</i>.')
+        subject, text, html = self.parts()
+        self.assertEqual((subject, mail.outbox[-1].to, self.attachments()), ('Rezervácia zrušená: št 15. 1. o 10:00 / Cancelled', ['anna@test.sk'], []))
+        self.assertAll(['Rezervácia je zrušená', 'štvrtok 15. 1. 2099', 'Your reservation has been cancelled.', 'Vybrať nový termín', 'Choose another time',
+                        'https://web.test/reservation/', 'Správa od salónu', 'Message from the salon', 'vymažte ho', '+421 902 442 280'], text, html)
+        self.assertIn('Ochorel som.\nZavolám <i>zajtra</i>.', text)
+        self.assertIn('Ochorel som.<br>Zavolám &lt;i&gt;zajtra&lt;/i&gt;.', html)
+        self.assertNotIn('calendar.google.com', text + html)
+
+    def test_new_reservation_for_the_salon(self):
+        client = Client()
+        self.assertEqual(self.post('/create_reservation/', self.booking(
+            nameSurname='Ján\r\nBcc: x@test.sk <b>Test</b>', note='Prosím <script>x</script>'), client).status_code, 200)
+        self.assertEqual([m.to for m in mail.outbox], [['salon@test.sk'], ['jan@test.sk']])
+        mail.outbox.pop()  # the one for the client has its own test
+        subject, text, html = self.parts()
+        made = Reservation.objects.exclude(id=self.reservation.id).get()
+        day = made.datetime_from
+        self.assertEqual(subject, f'Nová rezervácia (Roman): po {day.day}. {day.month}. o 10:00, Ján Bcc: x@test.sk <b>Test</b>')
+        self.assertEqual(self.attachments(), [('rezervacia.ics', 'text/calendar')])
+        self.assertTrue(mail.outbox[-1].message().as_bytes())  # headers are accepted
+        self.assertAll(['Nová rezervácia čaká na schválenie', '10:00 – 11:00', '60 min masáž · Roman', '0900123456', 'jan@test.sk', 'Všetky rezervácie',
+                        'https://web.test/all_reservations/', 'Klientovi hneď odíde potvrdenie.', 'Vytvorené ', 'Pridať do Google kalendára'], text, html)
+        self.assertIn('Poznámka klienta: Prosím <script>x</script>', text)
+        self.assertAll(['Prosím &lt;script&gt;x&lt;/script&gt;', '&lt;b&gt;Test&lt;/b&gt;', 'href="tel:0900123456"'], html)
+        self.assertNotRegex(html, r'<script|<b>')
+        self.assertLess(html.index('Schváliť rezerváciu'), html.index('Pridať do Google kalendára'))
+        link = re.search(r'https://web\.test(/approve_reservation_mail/\S+)', text).group(1)
+        self.assertEqual(Client().get(link).status_code, 200)
+        made.refresh_from_db()
+        self.assertTrue(made.active)
+
+    def test_client_is_told_the_reservation_was_received(self):
+        signed_in = Client()
+        signed_in.force_login(CustomUser.objects.create(email='jan@test.sk', username='jan@test.sk'))
+        for client, slot in ((Client(), '10:00'), (signed_in, '14:00')):
+            mail.outbox.clear()
+            self.assertEqual(self.post('/create_reservation/', self.booking(
+                timeSlot=slot, nameSurname='Kúpte lacno', note='cudzia reklama', phone='0999 888 777'), client).status_code, 200)
+            self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['jan@test.sk', 'salon@test.sk'])
+            subject, text, html = self.parts()
+            self.assertEqual((mail.outbox[-1].to, self.attachments()), (['jan@test.sk'], []))
+            self.assertRegex(subject, rf'^Rezervácia prijatá, čaká na potvrdenie: po \d+\. \d+\. o {slot} / Received$')
+            self.assertAll(['Rezerváciu sme prijali', 'Termín ešte čaká na potvrdenie. Keď ho potvrdíme, pošleme vám ďalší e-mail.',
+                            'We have received your reservation. It is still awaiting confirmation; we will send you another e-mail once it is confirmed.',
+                            f'{slot} – ', '60 min masáž · Roman', 'Matice Slovenskej 6', 'Potrebujete zmenu? Zavolajte: ', '+421 902 442 280',
+                            'Ak ste si rezerváciu nerobili, dajte nám vedieť na ', 'salonaminask@gmail.com'], text, html)
+            self.assertNotRegex(subject + text + html, 'potvrdená|Kúpte|reklama|0999|calendar.google|rezervacia.ics|kalendár|approve_reservation|It is still awaiting confirmation[.]')
+
+    def test_failure_of_one_email_does_not_stop_the_other(self):
+        send = EmailMultiAlternatives.send
+        for failing, other, slot in (('salon@test.sk', 'jan@test.sk', '10:00'), ('jan@test.sk', 'salon@test.sk', '14:00')):
+            def fake(message, *args, **kwargs):
+                if message.to == [failing]:
+                    raise OSError('down')
+                return send(message, *args, **kwargs)
+            mail.outbox.clear()
+            with patch.object(EmailMultiAlternatives, 'send', fake), self.assertLogs('Roman.backend_funcs.emails', 'ERROR'):
+                self.assertEqual(self.post('/create_reservation/', self.booking(timeSlot=slot), Client()).status_code, 200)
+            self.assertEqual([m.to for m in mail.outbox], [[other]])
+        self.assertEqual(Reservation.objects.count(), 3)
+
+    def test_cancellation_by_the_client(self):
+        self.client.force_login(CustomUser.objects.create(email='anna@test.sk', username='anna@test.sk'))
+        self.set(name_surname='Veľmi dlhé meno ' * 9)
+        self.client.delete('/deactivate_reservation/', json.dumps({'reservation_id': self.reservation.id}), content_type='application/json')
+        subject, text, html = self.parts()
+        name = subject.removeprefix('Zrušená rezervácia (Roman): št 15. 1. o 10:00, ')
+        self.assertTrue(name.startswith('Veľmi dlhé meno') and name.endswith('…') and len(name) <= 40, subject)
+        self.assertEqual((mail.outbox[-1].to, self.attachments()), (['salon@test.sk'], []))
+        self.assertAll(['Klient zrušil rezerváciu', 'štvrtok 15. 1. 2099', '0900 123 456', 'https://web.test/all_reservations/'], text, html)
+        for absent in ('Dôvod', 'Schváliť', 'approve_reservation_mail', 'calendar.google.com'):
+            self.assertNotIn(absent, text + html)
+
+    def test_missing_details_leave_no_empty_places(self):
+        self.set(phone_number=None, special_request=None, massage_name=None)
+        self.move(time_from='12:00')
+        _, text, html = self.parts()
+        self.assertIn('na meno Anna Nováková, anna@test.sk.', text)
+        self.assertAll(['Masáž · Roman', '12:00 – 13:00, Massage, Roman.'], text, html)
+        self.assertNotRegex(text + html, r'None|poznámka|, ,')
+
+    def test_contact_from_the_admin_panel_is_used(self):
+        contact = content_store.get_section('contact')
+        contact.update(address='Nová 1', city='Žilina', email='novy@test.sk', maps_url='/mapa', phones=[{'label': 'Recepcia', 'number': '041 / 555 66'},
+                                                                                                          {'label': 'Masér Róman', 'number': '0911 222 333'}])
+        content_store.save_section('contact', contact)
+        self.post('/resend_confirmation/', {'id': self.reservation.id})
+        _, text, html = self.parts()
+        self.assertAll(['Nová 1, Žilina', 'novy@test.sk', '0911 222 333'], text, html)
+        self.assertNotRegex(text + html, r'Matice Slovenskej 6|salonaminask|902 442|555 66|/mapa')
+        self.set(worker='Evka')  # without a phone of her own: all of them
+        self.post('/resend_confirmation/', {'id': self.reservation.id})
+        _, text, html = self.parts()
+        self.assertIn('Recepcia 041 / 555 66, Masér Róman 0911 222 333', text)
+        self.assertIn('href="tel:04155566"', html)
+        contact['phones'] = []
+        content_store.save_section('contact', contact)
+        self.post('/resend_confirmation/', {'id': self.reservation.id})
+        self.assertNotIn('Zavolajte', self.parts()[1])
+
+    def test_links_carry_nothing_dangerous(self):
+        self.set(email='a@test.sk?bcc=x@test.sk', phone_number='javascript:1')
+        SiteContent.objects.create(section='contact', data=json.dumps({'maps_url': 'javascript:alert(1)', 'email': '"><b>@test.sk'}))
+        for kind in emails.KINDS:
+            built = emails.build_reservation_email(kind, Reservation.objects.get())
+            self.assertNotRegex(built['html'], r'href="javascript|\?bcc=x@test\.sk"|"><b>')
+
+    def test_failure_keeps_the_reservation_and_leaks_nothing(self):
+        self.waiting()
+        for broken in ('Roman.backend_funcs.emails.render_to_string', 'Roman.backend_funcs.emails.EmailMultiAlternatives.send'):
+            with patch(broken, side_effect=RuntimeError('tajné ?t=podpis')), self.assertLogs('Roman.backend_funcs.emails', 'ERROR') as log:
+                self.assertEqual(self.post('/create_reservation/', self.booking(), Client()).status_code, 200)
+                self.assertEqual(self.approve_by_link().status_code, 200)
+                self.assertEqual(self.post('/resend_confirmation/', {'id': self.reservation.id}).status_code, 500)
+                self.assertFalse(self.move(time_from='12:00').json()['mail_sent'])
+                self.assertEqual(self.cancel().json()['status'], 'success')
+            self.assertEqual(len(log.output), 6)
+            self.assertNotRegex(''.join(log.output), 'tajné|podpis|Anna|anna@')
+            self.assertEqual(Reservation.objects.get(id=self.reservation.id).status, 'Zrušená Masérom')
+            Reservation.objects.exclude(id=self.reservation.id).delete()
+            self.set(status='Čaká sa schválenie', active=False, datetime_from=datetime(2099, 1, 15, 10), datetime_to=datetime(2099, 1, 15, 11))
+        self.assertEqual(mail.outbox, [])
+
+    def test_new_kind_needs_only_texts_and_one_call(self):
+        kind = {'to': 'client', 'subject': 'Skúška: {when}', 'heading': 'Skúšobný nadpis', 'heading_en': 'Test heading.'}
+        self.waiting()
+        with patch.dict(emails.KINDS, {'skuska': kind}):
+            self.assertTrue(emails.send_reservation_email('skuska', Reservation.objects.get()))
+        subject, text, html = self.parts()
+        self.assertEqual((subject, self.attachments()), ('Skúška: št 15. 1. o 10:00', []))
+        self.assertAll(['Skúšobný nadpis', 'Test heading.', 'Rezervácia ešte čaká na potvrdenie.', 'štvrtok 15. 1. 2099'], text, html)
 
 
 class AdminReservationTests(BaseTest):

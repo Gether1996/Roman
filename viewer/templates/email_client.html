@@ -1,0 +1,40 @@
+{% extends 'email_base.html' %}
+{% block preview %}{% if lead %}{{ lead }} {% endif %}{% if message %}{{ message|truncatechars:120 }}{% else %}{{ term.date }}, {{ term.time }}, {{ term.worker }}, {{ contact.address }}{% endif %}{% endblock %}
+{% block content %}
+{% if lead %}<p style="margin:0 0 16px 0;font-weight:bold;">{{ lead }}</p>{% endif %}
+{% include 'email_term.html' %}
+{% if previous %}<p style="margin:0 0 8px 0;color:#4d5b60;">Pôvodne: {{ previous.date }}, {{ previous.time }}, {{ previous.worker }}</p>{% endif %}
+{% if waiting %}<p style="margin:0 0 8px 0;font-weight:bold;">Rezervácia ešte čaká na potvrdenie.</p>{% endif %}
+{% if message %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 16px 0;table-layout:fixed;">
+  <tr>
+    <td bgcolor="#efe8dc" style="background:#efe8dc;border-radius:14px;padding:12px 16px;font-family:'Plus Jakarta Sans',Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;color:#1e2c2f;word-break:break-word;overflow-wrap:break-word;">
+      <strong>Správa od salónu <span lang="en">/ Message from the salon</span></strong><br>
+      {{ message|linebreaksbr }}
+    </td>
+  </tr>
+</table>
+{% endif %}
+<p style="margin:0;">{{ service }} · {{ term.worker }}</p>
+{% if contact.address %}<p style="margin:0 0 20px 0;">{% if contact.maps_url %}<a href="{{ contact.maps_url }}" target="_blank" style="color:#0f7e7a;text-decoration:underline;">{{ contact.address }}</a>{% else %}{{ contact.address }}{% endif %}</p>{% endif %}
+{% if calendar_url %}
+{% include 'email_button.html' with url=calendar_url label='Pridať do Google kalendára' %}
+<p style="margin:0 0 12px 0;font-size:14px;line-height:20px;color:#4d5b60;">Apple a Outlook: otvorte prílohu rezervacia.ics.</p>
+{% elif cancelled %}
+{% include 'email_button.html' with url=booking_url label='Vybrať nový termín' %}
+{% endif %}
+{% if previous or cancelled %}<p style="margin:0 0 12px 0;">Ak ste si pôvodný termín uložili do kalendára, vymažte ho.</p>{% endif %}
+{% if contact.phones %}<p style="margin:0 0 16px 0;">{% if cancelled %}Termín si môžete dohodnúť aj telefonicky:{% else %}Potrebujete zmenu? Zavolajte:{% endif %} {% include 'email_phones.html' %}</p>{% endif %}
+<p lang="en" style="margin:0;padding:16px 0 0 0;border-top:1px solid #d5cec2;">{{ heading_en }}
+  {{ term.date_en }}, {{ term.time }}, {{ service_en }}, {{ term.worker }}.
+  {% if previous %}Previously: {{ previous.date_en }}, {{ previous.time }}, {{ previous.worker }}.{% endif %}
+  {% if waiting %}It is still awaiting confirmation.{% endif %}
+  {% if contact.address %}{{ contact.address }}.{% endif %}
+  {% if cancelled %}<a href="{{ booking_url }}" target="_blank" style="color:#0f7e7a;text-decoration:underline;">Choose another time</a>{% if contact.phones %} or call {% include 'email_phones.html' %}{% endif %}.
+  {% elif contact.phones %}Need a change? Call {% include 'email_phones.html' %}.{% endif %}
+  {% if calendar_url %}<a href="{{ calendar_url }}" target="_blank" style="color:#0f7e7a;text-decoration:underline;">Add to Google Calendar</a>. Apple and Outlook: open the attached file.{% endif %}
+  {% if previous or cancelled %}If you saved the original time in your calendar, please delete it.{% endif %}</p>
+{% endblock %}
+{% block footer %}Rezervované {{ created }}{% if not unverified %} na meno {{ name }}{% if phone %}, {{ phone }}{% endif %}{% if email %}, {{ email }}{% endif %}{% endif %}.
+  {% if note and not unverified %}<br>Vaša poznámka: {{ note }}{% endif %}
+  <br>Na tento e-mail neodpovedajte.{% if contact.email %} {% if unverified %}Ak ste si rezerváciu nerobili, dajte nám vedieť na{% else %}Napísať nám môžete na{% endif %} <a href="{{ contact.email_link }}" style="color:#0b5755;text-decoration:underline;">{{ contact.email }}</a>.{% endif %}{% endblock %}

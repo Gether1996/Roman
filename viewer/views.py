@@ -5,20 +5,13 @@ from django.conf import settings
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.http import JsonResponse
 from django.shortcuts import render
-from django.template.loader import render_to_string
 from django.utils.translation import activate
 from django.views.decorators.csrf import ensure_csrf_cookie
 from Roman.backend_funcs.content import get_content
 from Roman.backend_funcs.system_config import reload_config
 from Roman.backend_funcs.audit import log_change, reservation_label
-from Roman.backend_funcs.reservation import (
-    CANCELLED_STATUSES,
-    build_google_calendar_link,
-    build_ics,
-    check_approve_token,
-    prepare_reservation_data,
-    send_email,
-)
+from Roman.backend_funcs.emails import send_reservation_email
+from Roman.backend_funcs.reservation import CANCELLED_STATUSES, check_approve_token, prepare_reservation_data
 from viewer.models import Reservation
 
 config = configparser.ConfigParser()
@@ -159,19 +152,7 @@ def approve_reservation_mail(request, reservation_id):
         reserv.save()
         log_change(request, 'approve', 'reservation', 'Schválená rezervácia (odkazom z e-mailu): ' + reservation_label(reserv),
                    obj=reserv, actor_name='Odkaz zo schvaľovacieho e-mailu')
-        try:
-            if reserv.email:
-                subject = 'Rezervácia potvrdená / Reservation accepted'
-                html_message = render_to_string('email_template.html', {
-                    'reservation': prepare_reservation_data(reserv),
-                    'button': None,
-                    'accept_link': None,
-                    'calendar_link': build_google_calendar_link(reserv),
-                    'text': 'Rezervácia potvrdená / Reservation accepted',
-                })
-                send_email(subject, html_message, reserv.email, ics_content=build_ics(reserv))
-        except Exception as email_error:
-            logger.error('Approval (mail link) email failed: %s', email_error)
+        send_reservation_email('confirmed', reserv)
         context['reservation'] = prepare_reservation_data(reserv)
         context['just_approved'] = True
 

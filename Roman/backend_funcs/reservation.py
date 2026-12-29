@@ -6,13 +6,12 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 from django.utils.translation import gettext_lazy as _
-from django.core.mail import EmailMultiAlternatives, send_mail
-from django.template.loader import render_to_string
 from django.core import signing
 from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import change, diff_dicts, diff_snapshots, log_change, reservation_label, reservation_snapshot, RESERVATION_FIELDS, SECTION_LABELS, config_label
 
-from Roman.backend_funcs.content import booking_enabled, find_service, get_section, notification_email, salon_location
+from Roman.backend_funcs.content import booking_enabled, find_service, get_section, salon_location
+from Roman.backend_funcs.emails import send_reservation_email
 
 LOCAL_TZ = ZoneInfo('Europe/Bratislava')
 
@@ -172,24 +171,6 @@ def build_ics(reservation):
     ]
     return '\r\n'.join(lines) + '\r\n'
 
-
-def send_email(subject, html_message, to_mail, ics_content=None, ics_filename='rezervacia.ics'):
-    """Send an HTML e-mail, optionally attaching a calendar (.ics) invite so the
-    recipient can add the appointment to Apple Calendar / Outlook / Google."""
-    from_email = getattr(settings, 'EMAIL_HOST_USER')
-    if ics_content:
-        message = EmailMultiAlternatives(subject=subject, body='', from_email=from_email, to=[to_mail])
-        message.attach_alternative(html_message, 'text/html')
-        message.attach(ics_filename, ics_content, 'text/calendar; charset=utf-8; method=PUBLISH')
-        message.send()
-    else:
-        send_mail(
-            subject=subject,
-            message='',
-            from_email=from_email,
-            recipient_list=[to_mail],
-            html_message=html_message,
-        )
 
 def prepare_reservation_data(reservation):
     data = {
@@ -517,39 +498,13 @@ def create_reservation(request):
             import logging
             logging.getLogger(__name__).error('AlreadyMadeReservation update failed: %s', e)
         
-        # Send email notifications
-        try:
-            if note == 'user':
-                subject = f'Nová rezervácia ({new_reservation.worker})'
-                accept_link = f'{site_url()}/approve_reservation_mail/{new_reservation.id}/?t={approve_token(new_reservation.id)}'
-                all_reservations_link = f'{site_url()}/all_reservations/'
-                text = f'Nová rezervácia pre maséra {new_reservation.worker}'
-                html_message = render_to_string('email_template.html',
-                                                {'reservation': prepare_reservation_data(new_reservation),
-                                                 'button': True,
-                                                 'accept_link': accept_link,
-                                                 'all_reservations_link': all_reservations_link,
-                                                 'calendar_link': build_google_calendar_link(new_reservation),
-                                                 'text': text,
-                                                 })
-                send_email(subject, html_message, notification_email(), ics_content=build_ics(new_reservation))
+        # A failed e-mail is only logged: neither the reservation nor the other e-mail depends on it
+        if note == 'user':
+            send_reservation_email('new', new_reservation)
+            send_reservation_email('received', new_reservation)
+        else:
+            send_reservation_email('confirmed', new_reservation)
 
-            if note == 'admin' and new_reservation.email:
-                subject = f'Rezervácia potvrdená / Reservation accepted'
-                html_message = render_to_string('email_template.html',
-                                                {'reservation': prepare_reservation_data(new_reservation),
-                                                 'button': None,
-                                                 'accept_link': None,
-                                                 'all_reservations_link': None,
-                                                 'calendar_link': build_google_calendar_link(new_reservation),
-                                                 'text': 'Rezervácia potvrdená / Reservation accepted',
-                                                 })
-                send_email(subject, html_message, new_reservation.email, ics_content=build_ics(new_reservation))
-        except Exception as email_error:
-            # Log email error but don't fail the reservation
-            import logging
-            logging.getLogger(__name__).error('Email sending failed: %s', email_error)
-        
         return JsonResponse({
             'status': 'success',
             'reservation_id': str(new_reservation.id),
@@ -948,18 +903,7 @@ def deactivate_reservation(request):
             log_change(request, 'cancel', 'reservation', 'Klient zrušil rezerváciu: ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
-            try:
-                subject = f'Rezervácia zrušená zákazníkom'
-                html_message = render_to_string('email_template.html',
-                                                {'reservation': prepare_reservation_data(reservation),
-                                                    'button': None,
-                                                    'accept_link': None,
-                                                    'text': 'Rezervácia zrušená zákazníkom' if reason else 'Zrušené zákazníkom bez udania dôvodu.',  # the reason is in the table below
-                                                    })
-                send_email(subject, html_message, notification_email())
-            except Exception as email_error:
-                import logging
-                logging.getLogger(__name__).error('Cancellation email failed: %s', email_error)
+            send_reservation_email('cancelled_by_client', reservation)
             return JsonResponse({'status': 'success', 'message': _('Rezervácia úspešne zrušená.')})
         except Reservation.DoesNotExist:
             return JsonResponse({'status': 'error', 'message': _('Rezervácia sa nenašla.')})
@@ -981,20 +925,7 @@ def approve_reservation(request):
             log_change(request, 'approve', 'reservation', 'Schválená rezervácia: ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
-            try:
-                if reservation.email:
-                    subject = f'Rezervácia potvrdená / Reservation accepted'
-                    html_message = render_to_string('email_template.html',
-                                                    {'reservation': prepare_reservation_data(reservation),
-                                                     'button': None,
-                                                     'accept_link': None,
-                                                     'calendar_link': build_google_calendar_link(reservation),
-                                                     'text': 'Rezervácia potvrdená / Reservation accepted',
-                                                     })
-                    send_email(subject, html_message, reservation.email, ics_content=build_ics(reservation))
-            except Exception as email_error:
-                import logging
-                logging.getLogger(__name__).error('Approval email failed: %s', email_error)
+            send_reservation_email('confirmed', reservation)
             return JsonResponse({'status': 'success'})
         except Reservation.DoesNotExist:
             return JsonResponse({'status': 'error'})
@@ -1023,21 +954,9 @@ def resend_confirmation(request):
     if not reservation.email:
         return JsonResponse({'status': 'error', 'message_sk': 'Táto rezervácia nemá e-mailovú adresu.', 'message_en': 'This reservation has no e-mail address.'}, status=400)
 
-    try:
-        subject = 'Rezervácia potvrdená / Reservation accepted'
-        html_message = render_to_string('email_template.html',
-                                        {'reservation': prepare_reservation_data(reservation),
-                                         'button': None,
-                                         'accept_link': None,
-                                         'calendar_link': build_google_calendar_link(reservation),
-                                         'text': 'Rezervácia potvrdená / Reservation accepted',
-                                         })
-        send_email(subject, html_message, reservation.email, ics_content=build_ics(reservation))
-        log_change(request, 'email', 'reservation', f'Znovu odoslané potvrdenie na {reservation.email}: ' + reservation_label(reservation), obj=reservation)
-    except Exception as email_error:
-        import logging
-        logging.getLogger(__name__).error('Resend confirmation email failed: %s', email_error)
+    if not send_reservation_email('confirmed', reservation):
         return JsonResponse({'status': 'error', 'message_sk': 'E-mail sa nepodarilo odoslať.', 'message_en': 'Failed to send the e-mail.'}, status=500)
+    log_change(request, 'email', 'reservation', f'Znovu odoslané potvrdenie na {reservation.email}: ' + reservation_label(reservation), obj=reservation)
 
     return JsonResponse({'status': 'success', 'message_sk': f'Potvrdenie odoslané na {reservation.email}.', 'message_en': f'Confirmation sent to {reservation.email}.'})
 
@@ -1062,19 +981,7 @@ def deactivate_reservation_by_admin(request):
             log_change(request, 'cancel', 'reservation', 'Zrušená rezervácia (admin): ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
-            try:
-                if reservation.email:
-                    subject = f'Rezervácia zrušená / Reservation cancelled'
-                    html_message = render_to_string('email_template.html',
-                                                    {'reservation': prepare_reservation_data(reservation),
-                                                     'button': None,
-                                                     'accept_link': None,
-                                                     'text': 'Rezervácia zrušená / Reservation cancelled',
-                                                     })
-                    send_email(subject, html_message, reservation.email)
-            except Exception as email_error:
-                import logging
-                logging.getLogger(__name__).error('Admin cancellation email failed: %s', email_error)
+            send_reservation_email('cancelled', reservation)
             return JsonResponse({'status': 'success'})
         except Reservation.DoesNotExist:
             return JsonResponse({'status': 'error'})

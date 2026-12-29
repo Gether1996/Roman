@@ -1,0 +1,20 @@
+{% autoescape off %}{{ heading }}
+
+{{ term.date }}
+{{ term.time }}
+{{ service }} · {{ term.worker }}
+
+{{ name }}
+{{ phone }}
+{% if note %}Poznámka klienta: {{ note }}
+{% endif %}{% if message %}Dôvod: {{ message }}
+{% endif %}
+{% if approve_url %}Schváliť rezerváciu: {{ approve_url }}
+{% if email %}Klientovi hneď odíde potvrdenie.
+{% endif %}
+{% endif %}Všetky rezervácie: {{ all_reservations_url }}
+{% if calendar_url %}Pridať do Google kalendára: {{ calendar_url }}
+{% endif %}
+{% if email %}E-mail klienta: {{ email }}
+{% endif %}Vytvorené {{ created }}
+{% endautoescape %}

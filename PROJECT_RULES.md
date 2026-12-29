@@ -26,6 +26,7 @@ A **massage booking web application** for a massage salon called "Masáže Vlči
 ```
 Roman/                   ← Django project package (settings, urls, wsgi, asgi)
   backend_funcs/         ← All API logic split by concern:
+    emails.py            ← E-mails about a reservation (all kinds, one function)
     general.py           ← Language switching, reviews (add/delete)
     reservation.py       ← Slot checking, booking, approval, cancellation
     settings_view.py     ← Admin schedule config, turned-off days
@@ -154,7 +155,7 @@ TIME_ZONE = 'UTC'
    The client's phone needs at least 9 digits (checked only in the form; the admin is not limited).
 4. `POST /create_reservation/` creates the reservation with `active=False`, `status="Čaká sa schválenie"`.
    On `409 TIME_SLOT_TAKEN` the client returns to step 2 on the same day with fresh times; the filled details stay.
-5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link.
+5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link, and an e-mail to the client that the reservation was received and waits.
 6. The confirmation screen (`?krok=hotovo`) replaces step 3; the choices are cleared, so Back cannot send the booking again.
 
 The step is in the address, personal data never.
@@ -247,15 +248,26 @@ Hours stored as `HH:MM` strings.
 ## 11. Email System
 
 - SMTP via `mail.314.sk:587` (TLS), sender: `masazevlcince@masazevlcince.sk`.
-- HTML emails rendered from `viewer/templates/email_template.html`.
-- All emails use bilingual labels (SK/EN side-by-side in the template).
-- Email sending never fails silently on reservation creation — errors are caught and logged, but the reservation is still created.
+- Every e-mail about a reservation goes through `send_reservation_email(kind, reservation)` in `Roman/backend_funcs/emails.py`. The kinds and their texts are in `KINDS`;
+  a new kind needs only its texts there and that one call.
+- Templates: `email_client.html/.txt` and `email_salon.html/.txt` in the common frame `email_base.html` (also used by `password_reset_email.html`), parts `email_term.html`,
+  `email_button.html`, `email_phones.html/.txt`. The HTML and the text part always say the same.
+- Client: the whole e-mail in Slovak, then one English paragraph (the language of the client is not stored). Salon: Slovak only.
+- Order: what happened, when (the biggest text, with the day of the week), what and with whom, where, one button, phone. The subject says when, for the salon also who.
+- Look: every e-mail has the same frame, header, button, spacing and footer from `email_base.html` in the colours of the website; kinds differ only by texts and one word in the header
+  (cancelled ones have it grey like on the web). One column up to 560 px from simple tables with inline styles. The fonts of the web are only named, with Georgia/Arial as a fallback;
+  nothing is downloaded, no images, gradients or emoji. Text at least 16 px, small print 13 px, contrast at least 4.5 : 1.
+- Phones, address, map and e-mail come from the content section `contact`, never hardcode them.
+- Text from people is escaped in HTML, one line in the subject (name at most 40 characters); links are only http(s), tel and mailto. The internal note never gets in.
+- A failure of a template or of the sending never breaks saving, approving or cancelling: only the kind, the reservation id and the type of the error are logged, never the content or the signed link.
 - Emails sent in these situations:
-  - **New user reservation** → to salon admin.
-  - **Admin creates reservation** → to client (if email provided).
-  - **Reservation approved** → to client.
-  - **Admin cancels** → to client (with reason).
-  - **Client cancels** → to salon admin.
+  - **New user reservation** (`new`) → to salon admin, with `.ics`.
+  - **New user reservation** (`received`) → to the client: received, still waits for confirmation. No calendar link or `.ics` (the time is not certain) and nothing typed
+    into the form (name, phone, note), because the form is public and the address is not verified. It must not look like the confirmation.
+  - **Admin creates reservation**, **reservation approved**, **confirmation sent again** (`confirmed`) → to client (if email provided), with `.ics`.
+  - **Admin changes the time or therapist** and asks to notify (`changed`) → to client with the previous time, with `.ics`; says when the reservation still waits for approval.
+  - **Admin cancels** (`cancelled`) → to client (with the message from the salon).
+  - **Client cancels** (`cancelled_by_client`) → to salon admin (with the reason).
   - **Forgotten password** → to the account's address (`password_reset_email.html` + `.txt`, sent in a background thread).
 
 ---
@@ -269,7 +281,7 @@ Hours stored as `HH:MM` strings.
 - Headings of the public web follow one rule in `vue-app.css`: `h1` and `h2` Cormorant Garamond, `h3` Plus Jakarta Sans 700. Components set only the size.
 - On the homepage a solid button (`btn-primary-strong`) always means booking, other actions are `btn-secondary-soft`. Techniques and contact share the `.tile` component: rows in one panel on a phone, cards from 641 px.
 - **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid). Only those two pages load it, through `loadFullCalendar()` in `static/vue/utils/assets.js`; the styles of `/sprava/` load with its layout. Do not add them back to `vue_app.html`.
-- Fonts are our own files in `static/fonts/` (Plus Jakarta Sans, Cormorant Garamond; latin + latin-ext, OFL), nothing comes from Google except in the e-mail template.
+- Fonts are our own files in `static/fonts/` (Plus Jakarta Sans, Cormorant Garamond; latin + latin-ext, OFL), nothing comes from Google.
 - Images: logo `mandala-logo.webp`, homepage background `mandala-bg.webp`; the big `mandala.png` is only for `og:image`. Built-in therapist photos are at most 1200 px, the `-mini` ones 200 px. Homepage on a first visit stays under 2 MB.
 - `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
@@ -382,7 +394,7 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 - Do **not** change existing model fields or add migrations unless a genuine new feature requires it.
 - Do **not** add `djangorestframework` or replace `JsonResponse` with DRF serializers.
 - Do **not** change slot calculation logic, buffer logic, or the duration validation list.
-- Do **not** modify the email system or `email_template.html` for frontend migration purposes.
+- Do **not** change when and to whom e-mails go (section 11) without the owner's decision; texts and look may be improved.
 - New backend work is limited to **additive** changes only (new endpoints, new fields if a feature demands it).
 - Any future frontend migration (e.g. Vue 3 — see `VUE_MIGRATION_PLAN.md`) must treat the backend as a stable, complete API layer.
 

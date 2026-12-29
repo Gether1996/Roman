@@ -1,0 +1,1 @@
+{% autoescape off %}{% for phone in contact.phones %}{% if contact.phones|length > 1 and phone.label %}{{ phone.label }} {% endif %}{{ phone.number }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endautoescape %}

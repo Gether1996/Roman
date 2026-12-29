@@ -17,22 +17,14 @@ from django.core.files.base import ContentFile
 from django.core.paginator import EmptyPage, Paginator
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
-from django.template.loader import render_to_string
 
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.audit import (AREA_LABELS, RESERVATION_FIELDS, SECTION_LABELS, change, diff_dicts, diff_snapshots,
                                        log_change, reservation_label, reservation_snapshot)
 from Roman.backend_funcs.content_defaults import VALID_DURATIONS, WORKERS
-from Roman.backend_funcs.reservation import (
-    CANCELLED_STATUSES,
-    booking_break,
-    build_google_calendar_link,
-    build_ics,
-    prepare_reservation_data,
-    send_email,
-    slot_blocking_reservations,
-)
+from Roman.backend_funcs.emails import send_reservation_email
+from Roman.backend_funcs.reservation import CANCELLED_STATUSES, booking_break, slot_blocking_reservations
 from viewer.models import (
     AlreadyMadeReservation,
     AuditLog,
@@ -179,16 +171,6 @@ def process_image(upload):
             image.save(buffer, format='WEBP', quality=86)
         raw = buffer.getvalue()
     return ContentFile(raw), f'{safe_stem}{ext}'
-
-
-def admin_email_text(reservation, text):
-    return render_to_string('email_template.html', {
-        'reservation': prepare_reservation_data(reservation),
-        'button': None,
-        'accept_link': None,
-        'calendar_link': build_google_calendar_link(reservation) if not is_cancelled(reservation) else None,
-        'text': text,
-    })
 
 
 # ---------------------------------------------------------------- dashboard
@@ -424,13 +406,7 @@ def reservation_update(request, reservation_id):
     moved = new_start != old_start or new_end != old_end or worker != old_worker
     mail_sent = False
     if moved and data.get('notify') and reservation.email and not is_cancelled(reservation):
-        try:
-            send_email('Zmena rezervácie / Reservation changed',
-                       admin_email_text(reservation, 'Vaša rezervácia bola zmenená / Your reservation was changed'),
-                       reservation.email, ics_content=build_ics(reservation))
-            mail_sent = True
-        except Exception as exc:  # pragma: no cover - SMTP failures
-            logger.error('Reservation change e-mail failed: %s', exc)
+        mail_sent = send_reservation_email('changed', reservation, previous=(old_start, old_end, old_worker))
 
     return JsonResponse({'status': 'success', 'reservation': serialize_reservation(reservation, service_price_map()), 'mail_sent': mail_sent})
 

@@ -1,0 +1,19 @@
+{% extends 'email_base.html' %}
+{% block preview %}{{ service }}, {{ term.worker }}{% if phone %}, {{ phone }}{% endif %}{% if message %}. Dôvod: {{ message|truncatechars:80 }}{% endif %}{% endblock %}
+{% block content %}
+{% include 'email_term.html' %}
+<p style="margin:0 0 16px 0;">{{ service }} · {{ term.worker }}</p>
+<p style="margin:0;font-weight:bold;">{{ name }}</p>
+{% if phone %}<p style="margin:0 0 4px 0;font-size:20px;line-height:44px;font-weight:bold;">{% if phone_link %}<a href="{{ phone_link }}" style="display:inline-block;color:#0f7e7a;text-decoration:underline;">{{ phone }}</a>{% else %}{{ phone }}{% endif %}</p>{% endif %}
+{% if note %}<p style="margin:4px 0 0 0;">Poznámka klienta: {{ note }}</p>{% endif %}
+{% if message %}<p style="margin:4px 0 0 0;">Dôvod: {{ message|linebreaksbr }}</p>{% endif %}
+{% if approve_url %}
+<div style="height:16px;line-height:16px;font-size:16px;">&nbsp;</div>
+{% include 'email_button.html' with url=approve_url label='Schváliť rezerváciu' %}
+{% if email %}<p style="margin:0;font-size:14px;line-height:20px;color:#4d5b60;">Klientovi hneď odíde potvrdenie.</p>{% endif %}
+{% endif %}
+<p style="margin:12px 0 0 0;line-height:44px;"><a href="{{ all_reservations_url }}" target="_blank" style="display:inline-block;margin-right:24px;color:#0f7e7a;text-decoration:underline;">Všetky rezervácie</a>
+  {% if calendar_url %}<a href="{{ calendar_url }}" target="_blank" style="display:inline-block;color:#0f7e7a;text-decoration:underline;">Pridať do Google kalendára</a>{% endif %}</p>
+{% endblock %}
+{% block footer %}{% if email %}E-mail klienta: <a href="{{ email_link }}" style="color:#0b5755;text-decoration:underline;">{{ email }}</a><br>{% endif %}
+  Vytvorené {{ created }}{% endblock %}
