@@ -139,7 +139,10 @@ const AppRoot = defineComponent({
     return { isAdmin };
   },
   template: `
-    <router-view v-if="isAdmin" />
+    <template v-if="isAdmin">
+      <router-view />
+      <site-toast />
+    </template>
     <div v-else class="app-shell">
       <app-navbar />
       <main class="app-main">
@@ -179,13 +182,34 @@ app.directive('reveal', {
   },
 });
 
-app.use(router);
-app.use(i18n);
+// A page whose files did not come: the visitor stays where he is with everything he has filled in, another click tries again.
+router.onError(() => {
+  if (isReady) store.notify(i18n.global.t('common.pageFailed', {}, { locale: router.currentRoute.value.path.startsWith('/sprava') ? 'sk' : store.language }), true);
+});
 
-store.bootstrap()
-  .catch(() => null)
-  .finally(() => {
-    applyTextOverrides(store.content?.texts);
-    isReady = true;
-    app.mount('#app');
+app.use(i18n);
+app.use(router); // opens the first page, its files may still be on their way
+
+// Until everything is here, the loading state or the message from vue_app.html is on the screen (siteBoot).
+const boot = window.siteBoot;
+let request = null;
+
+function start() {
+  request?.abort(); // a stuck request would hold the new one back
+  request = new AbortController();
+  Promise.all([store.bootstrap(request), router.isReady()]).then(show, (error) => {
+    if (error?.name !== 'AbortError') boot.fail();
   });
+}
+
+function show() {
+  if (isReady) return;
+  applyTextOverrides(store.content?.texts);
+  isReady = true;
+  boot.done();
+  app.mount('#app');
+}
+
+boot.retry = () => { boot.wait(); start(); }; // the first 10 s already run
+router.isReady().catch(() => { boot.retry = () => window.location.reload(); });
+start();

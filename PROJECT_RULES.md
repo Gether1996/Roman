@@ -281,8 +281,9 @@ shown with the grey "cancelled" badge (both customer- and therapist-cancelled).
 
 Worker schedules and booking rules are stored in the database table `viewer.ConfigEntry`
 (section / key / value – the same structure `config.ini` had). `Roman/backend_funcs/system_config.py`
-exposes them as a normal `configparser.ConfigParser` (`load_config()` / `reload_config(config)` /
-`save_config(config)`), so the booking logic reads them exactly as before.
+exposes them as a normal `configparser.ConfigParser` (`load_config()` /
+`save_config(config, before)`), so the booking logic reads them exactly as before. `before` = `config_dict()` from the start of the
+request: only what has changed is written, so Roman and Evka saving at the same moment do not undo each other.
 
 `config.ini` is only an **import source**: `python manage.py import_config_ini` copies it into the DB once
 (runs automatically in `entrypoint.sh` and is skipped when the DB already has settings; `--force` overwrites,
@@ -351,8 +352,17 @@ Hours stored as `HH:MM` strings.
 - The registration must fit without scrolling on 1280×800 and 1024×768. The scrollbar of a long `.modal-card` stays between its round corners (set once in `vue-app.css`).
 - `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
-- Pages outside the Vue app (`approved_reservation.html`, `error.html`, 404, later 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,
+- Pages outside the Vue app (`approved_reservation.html`, `error.html`, 404, 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,
   no scripts, icons, session or database, so it can be rendered without a request (`lang` = `sk`/`en`).
+  500 (`server_error` in `viewer/views.py`) must work without the database: when the session cannot be read either, it says it in both languages. The code stays 500.
+- **Nothing may be empty when something fails.**
+  - Before the app starts, `vue_app.html` shows the logo and "Načítavam…" (after 0.3 s, so a usual load does not flash) and after 10 s, a failed script or failed data the message with the phones and "Skúsiť znova".
+    It is inline (`siteBoot`), it needs no file of ours except the logo. `main.js` mounts the app only when the data and the first page are here; trying again does not reload the page unless a script is missing.
+    `/api/bootstrap/` is preloaded in the head; the logo there has the same address as in the menu. Both keep the homepage as fast as without the loading state.
+  - A list, dashboard or calendar whose data did not come shows `LoadFailed.js` (`skin` `web` / `panel`, event `retry`) INSTEAD of the rows, numbers and "nothing here" texts. On 401/403 call `store.checkAccess(error)`, it offers the sign-in.
+  - A page whose file did not come: `router.onError` in `main.js` says it and the visitor stays where he is with everything filled in.
+  - `fetchJSON` gives up reading after 20 s, never sending: it may have been done.
+  - A window with a text (internal note) stays open with it until it is saved; what is too long is refused with the number of characters, never cut (400 `NOTE_TOO_LONG`).
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
 - JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).
 - `scripts.js` contains shared utilities (including `switchLanguage()`).
@@ -412,7 +422,9 @@ phone or e-mail. "Rezervovať znova" opens step 1 with the same therapist and ma
 `/settings_view/` and `/sprava/rozvrh` are the same thing in two looks: time off = `static/vue/components/TimeOff.js` (rows from `utils/timeOff.js`: days in a row of one therapist and extent are one row), working hours = `useSchedule()` in `utils/schedule.js`.
 The nearest time off is on the first screen. "Uložiť" is after the fields and only for a change; leaving with unsaved hours asks. A change of time off never overwrites hours being edited.
 
-Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin/` has only what has not started yet, `/sprava/kalendar` everything):
+Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin/` has everything ahead and the last 60 days, `CALENDAR_PAST_DAYS` in `general.py`; `/sprava/kalendar` everything):
+- `/api/admin-calendar/` sends `first_day`; for the days before it the page never says "Žiadna rezervácia" but that they are not here, with a link to `/all_reservations/?date=YYYY-MM-DD` (a day) or `?when=past`.
+- What is over has the badge "Prebehla" and no approving or cancelling, only the contact and the detail.
 - In the week the time and the therapist come first and the name after them; colour = therapist, amber = waiting with a stripe in the colour of the therapist.
 - `eventContent` must return something for every view: FullCalendar shows an empty event for `undefined`.
 - A phone (up to 719 px) has the buttons in one or two rows, the rest under "Farby" / "Filtre"; the free morning is folded, so the first reservation is at most 330 px from the top.
@@ -424,6 +436,7 @@ Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin
 
 - **Docker**: `python:3.10` base image, Django runs via `manage.py runserver 0.0.0.0:8000`.
 - **Docker Compose**: single `web` service, binds `127.0.0.1:9000:8000`, `restart: unless-stopped`.
+- **gunicorn** (`entrypoint.sh`): `--workers 2 --threads 4`. Without threads two idle connections of a browser or one slow e-mail stopped the whole web. Up to 8 connections to the database at once.
 - **Static files**: collected to `/app/staticfiles` during Docker build via `collectstatic --clear --noinput`.
 - **WhiteNoise**: serves static files, uses `CompressedManifestStaticFilesStorage` for hashed filenames.
 - **DEBUG = False** in production. `ALLOWED_HOSTS` includes `masazevlcince.sk`, `www.masazevlcince.sk`, `localhost`, `127.0.0.1`.
@@ -453,7 +466,9 @@ Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin
 - Dates in Python: `date.strftime('%d.%m.%Y')` for display, `'%Y-%m-%d'` for API exchange, `'%H:%M'` for times.
 - Texts shown to people are in both languages, section 7.
 - API error messages always have both `message_sk` and `message_en`.
-- Config values are always read from the DB via `reload_config(config)` / `load_config()` at the start of the function — never cached at module load time. Prefer `load_config()`: a parser shared by the module is emptied while a parallel request reloads it.
+- Config values are always read from the DB via `load_config()` at the start of the function, a new parser every time.
+- **Requests run in parallel** (gunicorn: 2 processes × 4 threads). Never keep anything that changes in a module-level variable: no parser, no language, no data of a request (tests `ParallelRequestsTests`).
+  Between a check and a write another request may do the same: after storing, `create_reservation` looks once more for an earlier reservation of that time and gives up its own (409).
 - `AlreadyMadeReservation` (keyed by `name_surname`): the admin uses `update_or_create`, a public booking `get_or_create` (section 5).
 - Reviews: `worker` field is stored **lowercase** (`"roman"` / `"evka"`); `Reservation.worker` is **capitalized** (`"Roman"` / `"Evka"`).
 

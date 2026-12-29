@@ -74,23 +74,23 @@ def config_dict():
     return merged
 
 
-def reload_config(parser):
-    """Refill an existing ConfigParser (module-level `config` objects) from the DB."""
-    parser.clear()
+def load_config():
+    """A new parser for every call. Never keep one in a module: requests run in parallel threads and one would empty or change it under another."""
+    parser = configparser.ConfigParser()
     parser.read_dict(config_dict())
     return parser
 
 
-def load_config():
-    return reload_config(configparser.ConfigParser())
-
-
 @transaction.atomic
-def save_config(parser):
-    """Persist every value of the parser to the DB."""
+def save_config(parser, before=None):
+    """Persist every value of the parser to the DB. With `before` (the values it was loaded with) what has not changed is left alone,
+    so somebody else saving at the same moment (Roman's and Evka's hours) does not lose it."""
     now = datetime.now()
+    stored = set(ConfigEntry.objects.values_list('section', 'key')) if before else set()
     for section in parser.sections():
         for key, value in parser.items(section):
+            if (section, key) in stored and before.get(section, {}).get(key) == value:
+                continue
             ConfigEntry.objects.update_or_create(section=section, key=key, defaults={'value': str(value), 'updated_at': now})
 
 

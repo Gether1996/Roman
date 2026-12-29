@@ -1,7 +1,6 @@
 import ast
-import configparser
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from statistics import mean
 
 from django.conf import settings
@@ -18,11 +17,10 @@ from viewer.models import (
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, admin_days_ahead, booking_break, public_lead_days
 from Roman.backend_funcs.clients import client_options
 from Roman.backend_funcs.content import public_content, get_section
-from Roman.backend_funcs.system_config import reload_config
+from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import log_change
 
-
-config = configparser.ConfigParser()
+CALENDAR_PAST_DAYS = 60  # how far back /calendar_view_admin/ goes
 
 
 def get_request_language(request):
@@ -202,7 +200,7 @@ def settings_bootstrap(request):
         return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'},
                             status=403 if request.user.is_authenticated else 401)
 
-    reload_config(config)
+    config = load_config()
 
     if 'settings-roman' not in config or 'settings-evka' not in config or 'settings' not in config:
         return JsonResponse({'status': 'error', 'message_sk': 'Na serveri chýbajú nastavenia.', 'message_en': 'The settings are missing on the server.'}, status=503)
@@ -257,15 +255,16 @@ def admin_calendar_data(request):
     if not request.user.is_superuser:
         return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'}, status=403)
 
-    current_datetime = datetime.now()
+    # Everything ahead and the last 60 days; the page says about the older ones that they are not here.
+    first_day = datetime.now().date() - timedelta(days=CALENDAR_PAST_DAYS)
     # Only show reservations that actually occupy a slot (pending or approved).
     # Cancelled ones have freed the slot, so they must not appear on the calendar.
-    future_reservations = Reservation.objects.filter(
-        datetime_from__gt=current_datetime
+    shown_reservations = Reservation.objects.filter(
+        datetime_from__gte=datetime.combine(first_day, datetime.min.time())
     ).exclude(status__in=CANCELLED_STATUSES)
     events = []
 
-    for reservation in future_reservations:
+    for reservation in shown_reservations:
         events.append({
             'id': reservation.id,
             'title': reservation.name_surname,
@@ -282,7 +281,7 @@ def admin_calendar_data(request):
             }
         })
 
-    return JsonResponse({'events': events})
+    return JsonResponse({'events': events, 'first_day': first_day.isoformat()})
 
 
 def add_review(request):

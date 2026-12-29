@@ -3,6 +3,7 @@ const { defineComponent, ref, computed, onMounted, onBeforeUnmount } = Vue;
 import { api, ui, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
+import { LoadFailed } from '../../components/LoadFailed.js';
 import { escapeHtml } from '../../utils/formatters.js';
 
 const DashStats = defineComponent({
@@ -33,10 +34,11 @@ const DashStats = defineComponent({
 
 export const DashboardView = defineComponent({
   name: 'DashboardView',
-  components: { ...adminComponents, DashStats },
+  components: { ...adminComponents, DashStats, LoadFailed },
   setup() {
     const router = VueRouter.useRouter();
     const loading = ref(true);
+    const failed = ref(false);
     const data = ref(null);
 
     const greeting = computed(() => {
@@ -55,11 +57,14 @@ export const DashboardView = defineComponent({
     const trendMax = computed(() => Math.max(1, ...(data.value?.trend || []).map((m) => m.count)));
 
     async function load() {
+      loading.value = true;
       try {
         data.value = await api.get('/api/admin/dashboard/');
         ui.pendingCount = data.value.pending_count;
+        failed.value = false;
       } catch (error) {
-        toastError(error, 'Nástenku sa nepodarilo načítať.');
+        failed.value = true;
+        store.checkAccess(error);
       } finally {
         loading.value = false;
       }
@@ -102,7 +107,7 @@ export const DashboardView = defineComponent({
     });
     onBeforeUnmount(() => phoneQuery.removeEventListener('change', onWidthChange));
 
-    return { onPhone, loading, data, greeting, store, workerColors, trendMax, approve, reject, open, monthLabel, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, STATUS_META, todayISO };
+    return { onPhone, loading, failed, load, data, greeting, store, workerColors, trendMax, approve, reject, open, monthLabel, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, STATUS_META, todayISO };
   },
   template: `
     <div class="adm-dash">
@@ -111,8 +116,9 @@ export const DashboardView = defineComponent({
         <router-link class="adm-btn is-primary" to="/sprava/rezervacie/nova"><i class="fa-solid fa-plus"></i> Nová rezervácia</router-link>
       </a-page-head>
 
-      <div v-if="loading" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Načítavam…</div>
-      <template v-else-if="data">
+      <load-failed v-if="failed" skin="panel" :busy="loading" @retry="load" />
+      <div v-else-if="loading && !data" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Načítavam…</div>
+      <template v-else>
         <dash-stats v-if="!onPhone" :data="data" />
 
         <div class="adm-cols">

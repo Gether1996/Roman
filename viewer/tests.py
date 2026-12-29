@@ -4,7 +4,10 @@ import re
 import shutil
 import tempfile
 from datetime import datetime, time, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from time import sleep
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
@@ -14,7 +17,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, connection
 from django.template.loader import render_to_string
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils.http import urlsafe_base64_encode
 
@@ -123,7 +126,7 @@ class PageAssetsTests(BaseTest):
         html = self.client.get('/').content.decode()
         files = re.findall(r'<(?:script|link rel="(?:stylesheet|preload|icon)")[^>]*?(?:src|href)="([^"]+)"', html)
         self.assertTrue(files)
-        self.assertEqual([url for url in files if not url.startswith('/static/')], [])
+        self.assertEqual([url for url in files if not url.startswith('/static/')], ['/api/bootstrap/'])  # only our data, asked for ahead
         self.assertNotIn('fullcalendar', html)
 
 
@@ -1596,6 +1599,149 @@ class PasswordResetTests(BaseTest):
 
     def test_page_does_not_leak_its_address(self):
         self.assertEqual(self.client.get('/nove-heslo/').headers['Referrer-Policy'], 'same-origin')
+
+
+class OutageTests(BaseTest):
+    """When something fails, the website says it and nothing is lost."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = Client()
+        self.staff.force_login(self.admin)
+
+    def test_500_page_in_both_languages(self):
+        client = Client(raise_request_exception=False)
+        with patch('viewer.views.render', side_effect=RuntimeError('tajne')):
+            page = client.get('/reservation/')
+            self.assertContains(page, 'Na webe nastala chyba', status_code=500)
+            self.assertNotContains(page, 'tajne', status_code=500)
+            client.post('/switch_language/en/')
+            page = client.get('/reservation/')
+            self.assertContains(page, '<html lang="en">', status_code=500)
+            self.assertContains(page, 'Try again</a>', status_code=500)
+            self.assertNotContains(page, 'Skúsiť', status_code=500)
+            self.assertEqual(page['Referrer-Policy'], 'no-referrer')
+
+    def test_500_page_without_the_database_and_the_request(self):
+        from viewer.views import server_error
+        with self.assertNumQueries(0):
+            page = server_error(None)
+        for text in ('Na webe nastala chyba', 'Something went wrong'):  # the language is not known then
+            self.assertContains(page, text, status_code=500)
+        client = Client(raise_request_exception=False)
+        client.post('/switch_language/en/')
+        with patch('django.contrib.sessions.backends.db.SessionStore.load', side_effect=OperationalError):
+            self.assertContains(client.get('/'), 'Something went wrong', status_code=500)
+
+    def test_page_says_what_to_do_before_the_scripts_come(self):
+        contact = content_store.get_section('contact')
+        contact['phones'] = [{'label': 'Salón', 'number': '0900 111 222'}]
+        content_store.save_section('contact', contact)
+        page = self.client.get('/')
+        for text in ('Načítavam…', 'Web sa zatiaľ nenačítal', 'Skúsiť znova', 'href="tel:0900111222"'):
+            self.assertContains(page, text)
+        self.client.post('/switch_language/en/')
+        page = self.client.get('/')
+        self.assertContains(page, 'The website has not loaded yet')
+        self.assertNotContains(page, 'Skúsiť')
+        with patch('viewer.views.get_content', side_effect=OperationalError), self.assertLogs('viewer.views', 'ERROR'):
+            self.assertContains(Client().get('/'), 'href="tel:+421902442280"')  # the phones the website started with
+
+    def test_too_long_internal_note_is_refused_not_cut(self):
+        r = Reservation.objects.create(name_surname='A', worker='Roman', status='Schválená', active=True, personal_note='pôvodná',
+                                       datetime_from=datetime.now(), datetime_to=datetime.now() + timedelta(hours=1))
+        save = lambda note: self.post('/add_personal_note/', {'id': r.id, 'note': note}, self.staff)
+        refused = save('č' * 201)
+        self.assertEqual((refused.status_code, refused.json()['error_code']), (400, 'NOTE_TOO_LONG'))
+        self.assertIn('201', refused.json()['message_sk'])
+        self.assertIn('201', refused.json()['message_en'])
+        r.refresh_from_db()
+        self.assertEqual(r.personal_note, 'pôvodná')
+        self.assertEqual(save('č' * 200).status_code, 200)
+        r.refresh_from_db()
+        self.assertEqual(r.personal_note, 'č' * 200)
+        self.assertEqual(self.post('/add_personal_note/', {'id': r.id, 'note': 'x'}).status_code, 403)
+
+    def test_calendar_tells_the_truth_about_the_past(self):
+        midnight = datetime.combine(datetime.now().date(), time())
+        def make(name, days, state='Schválená'):
+            Reservation.objects.create(name_surname=name, worker='Roman', status=state, active=state == 'Schválená',
+                                       datetime_from=midnight + timedelta(days=days), datetime_to=midnight + timedelta(days=days, hours=1))
+        make('dnes ráno', 0), make('včera', -1), make('čakala', -2, 'Čaká sa schválenie'), make('zrušená', -1, 'Zrušená zákazníkom')
+        make('pred 60 dňami', -60), make('staršia', -61), make('zajtra', 1)
+        data = self.staff.get('/api/admin-calendar/').json()
+        self.assertEqual({e['title'] for e in data['events']}, {'dnes ráno', 'včera', 'čakala', 'pred 60 dňami', 'zajtra'})
+        self.assertEqual(data['first_day'], (midnight - timedelta(days=60)).strftime('%Y-%m-%d'))
+        with self.assertNumQueries(3):  # session, user, reservations
+            self.staff.get('/api/admin-calendar/')
+        client = Client()
+        self.assertEqual(client.get('/api/admin-calendar/').status_code, 401)
+        client.force_login(CustomUser.objects.create(email='k@test.sk', username='k@test.sk'))
+        self.assertEqual(client.get('/api/admin-calendar/').status_code, 403)
+
+    def test_two_admins_saving_at_the_same_moment_lose_nothing(self):
+        from Roman.backend_funcs import settings_view, system_config
+        self.post('/save_settings/', {'files_per_page': 30}, self.staff)  # everything is stored from now on
+        before = system_config.config_dict()
+
+        def other_admin_is_faster(*args):
+            with patch.object(settings_view, 'save_config', system_config.save_config):
+                self.assertEqual(self.post('/save_settings/', {'days_ahead_roman': 11}, self.staff).status_code, 200)
+            system_config.save_config(*args)
+
+        with patch.object(settings_view, 'save_config', side_effect=other_admin_is_faster):
+            self.assertEqual(self.post('/save_settings/', {'days_ahead_evka': 22}, self.staff).status_code, 200)
+        before['settings-roman']['days_ahead'], before['settings-evka']['days_ahead'] = '11', '22'
+        self.assertEqual(system_config.config_dict(), before)
+
+    def test_two_clients_at_the_same_moment_get_one_time(self):
+        find, waiting = TurnedOffDay.objects.filter, [1]
+        def somebody_is_faster(**filters):  # asked after the check that the time is free
+            if waiting:
+                waiting.pop()
+                self.assertEqual(self.post('/create_reservation/', self.booking(nameSurname='Prvá')).status_code, 200)
+            return find(**filters)
+        with patch.object(TurnedOffDay.objects, 'filter', side_effect=somebody_is_faster):
+            second = self.post('/create_reservation/', self.booking(nameSurname='Druhá', timeSlot='10:30'))
+        self.assertEqual((second.status_code, second.json()['error_code']), (409, 'TIME_SLOT_TAKEN'))
+        self.assertEqual(Reservation.objects.get().name_surname, 'Prvá')
+        self.assertEqual(len(mail.outbox), 2)  # only about the first one
+
+
+@override_settings(CONFIG_INI_PATH=CONFIG)
+class ParallelRequestsTests(TransactionTestCase):
+    """gunicorn handles more requests at once in threads of one process, so nothing in a module may belong to one of them."""
+
+    def test_settings_are_not_shared(self):
+        from Roman.backend_funcs import general, system_config
+        from viewer import views
+        user = SimpleNamespace(is_authenticated=True, is_superuser=True)
+
+        def slow(original):  # the others are in the middle of their work meanwhile
+            def run(*args):
+                sleep(.004)
+                return original(*args)
+            return run
+
+        def ask(number):
+            view = (general.settings_bootstrap, views.get_all_reservations_data)[number % 2]
+            request = RequestFactory().get('/')
+            request.user, request.session = user, {}
+            try:
+                response = view(request)
+                return number % 2, response.status_code, response.content
+            finally:
+                connection.close()
+
+        with (patch.object(system_config, 'config_dict', slow(system_config.config_dict)),
+              patch.object(general, 'parse_working_days', slow(general.parse_working_days)), ThreadPoolExecutor(8) as pool):
+            answers = list(pool.map(ask, range(80)))
+        self.assertEqual({(view, status) for view, status, _ in answers}, {(0, 200), (1, 200)})
+        self.assertEqual(len({answer[2] for answer in answers}), 2)  # everybody gets the same
+
+    def test_no_parser_is_kept_in_a_module(self):
+        for file in [settings.BASE_DIR / 'viewer/views.py', *(settings.BASE_DIR / 'Roman/backend_funcs').glob('*.py')]:
+            self.assertNotRegex(file.read_text(encoding='utf-8'), r'(?m)^\w+ = (configparser\.ConfigParser|load_config)\(', file.name)
 
 
 class LanguageTests(BaseTest):

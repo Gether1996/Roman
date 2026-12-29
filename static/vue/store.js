@@ -24,12 +24,13 @@ export const store = reactive({
   authModalMode: null, // login, register, forgot
   authEmail: '',
   notice: '',
+  noticeFailed: false,
   get role() {
     if (this.isSuperuser) return 'admin';
     return this.isAuthenticated ? 'client' : 'guest';
   },
-  async bootstrap() {
-    const data = await fetchJSON('/api/bootstrap/');
+  async bootstrap({ signal } = {}) {
+    const data = await fetchJSON('/api/bootstrap/', { signal });
     this.isAuthenticated = data.is_authenticated;
     this.isSuperuser = data.is_superuser;
     // The language lives in the session. When that has ended meanwhile (expired, a changed password), the page keeps the one it is in.
@@ -43,6 +44,10 @@ export const store = reactive({
     this.isBootstrapped = true;
     return data;
   },
+  /** After refused data: the sign-in may have ended meanwhile, the page then asks for it again. */
+  async checkAccess(error) {
+    if ([401, 403].includes(error.status)) await this.bootstrap().catch(() => null);
+  },
   openAuth(mode, email = '') {
     this.authEmail = email;
     this.authModalMode = mode;
@@ -52,11 +57,12 @@ export const store = reactive({
   },
   /** Short confirmation that disappears by itself. It waits for a closing window and the
    *  returning focus, a screen reader could miss a change made at the same moment. */
-  notify(message) {
+  notify(message, failed = false) {
     clearTimeout(noticeTimer);
     this.notice = '';
     noticeTimer = setTimeout(() => {
       this.notice = message;
+      this.noticeFailed = failed;
       noticeTimer = setTimeout(() => { this.notice = ''; }, 5000);
     }, 300);
   },

@@ -3,14 +3,11 @@ from collections import Counter
 from django.core import signing
 from django.db import transaction
 from django.http import JsonResponse
-import configparser
 from viewer.models import TurnedOffDay
 from Roman.backend_funcs.reservation import slot_blocking_reservations
-from Roman.backend_funcs.system_config import reload_config, save_config
+from Roman.backend_funcs.system_config import load_config, save_config
 from Roman.backend_funcs.audit import change, log_change, config_label
 from datetime import date, datetime, time, timedelta
-
-config = configparser.ConfigParser()
 
 
 def _require_superuser(request):
@@ -62,7 +59,7 @@ def save_settings(request):
     if denied:
         return denied
     if request.method == 'POST':
-        reload_config(config)
+        config = load_config()
         before = {s: dict(config.items(s)) for s in config.sections()}
         json_data, refused = _read_json(request)
         if refused:
@@ -136,7 +133,7 @@ def save_settings(request):
             config.set('settings-evka', 'working_days', str(selected_days_evka))
 
         # Settings live in the database now (formerly config.ini, which was lost on container rebuilds).
-        save_config(config)
+        save_config(config, before)
         after = {s: dict(config.items(s)) for s in config.sections()}
         diffs = [change(f'{s}.{k}', config_label(s, k), before.get(s, {}).get(k, ''), v)
                  for s, values in after.items() for k, v in values.items() if before.get(s, {}).get(k) != v]

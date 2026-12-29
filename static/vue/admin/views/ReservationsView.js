@@ -11,6 +11,7 @@ import { ClientPicker } from '../../components/ClientPicker.js';
 import { addMinutes, mayFit, startsFor } from '../../utils/booking.js';
 import { lastChoice, useClientChoice } from '../../utils/clients.js';
 import { escapeHtml } from '../../utils/formatters.js';
+import { LoadFailed } from '../../components/LoadFailed.js';
 import { HistoryEntry } from './HistoryView.js';
 
 /* ------------------------------------------------------------------ detail */
@@ -147,14 +148,14 @@ const ReservationDetail = defineComponent({
 
     async function editNote() {
       const r = reservation.value;
-      const note = await promptDialog({ title: 'Interná poznámka', label: 'Vidíte ju len vy, klient nie.', value: r.personal_note || '', textarea: true });
+      const note = await promptDialog({
+        title: 'Interná poznámka', label: 'Vidíte ju len vy, klient nie.', value: r.personal_note || '', textarea: true, maxLength: 0,
+        save: (text) => api.post('/add_personal_note/', { id: r.id, note: text }),
+      });
       if (note === null) return;
-      try {
-        await api.post('/add_personal_note/', { id: r.id, note });
-        r.personal_note = note;
-        toast('Poznámka bola uložená.');
-        emit('changed');
-      } catch (error) { toastError(error); }
+      r.personal_note = note.trim();
+      toast('Poznámka bola uložená.');
+      emit('changed');
     }
 
     loadContent().catch(() => null);
@@ -525,11 +526,12 @@ const NewReservation = defineComponent({
 /* -------------------------------------------------------------------- list */
 export const ReservationsView = defineComponent({
   name: 'ReservationsView',
-  components: { ...adminComponents, ReservationDetail, NewReservation },
+  components: { ...adminComponents, ReservationDetail, NewReservation, LoadFailed },
   setup() {
     const route = VueRouter.useRoute();
     const router = VueRouter.useRouter();
     const loading = ref(true);
+    const failed = ref(false);
     const rows = ref([]);
     const meta = reactive({ page: 1, pages: 1, total: 0, per_page: 25 });
     const filters = reactive({
@@ -561,17 +563,24 @@ export const ReservationsView = defineComponent({
       return params;
     }
 
+    let lastLoad = 0;
     async function load(page = 1) {
       loading.value = true;
+      lastLoad += 1;
+      const thisLoad = lastLoad;
       try {
         const data = await api.get(`/api/admin/reservations/?${query(page)}`);
+        if (thisLoad !== lastLoad) return; // a newer filter is on its way
         rows.value = data.reservations;
         Object.assign(meta, { page: data.page, pages: data.pages, total: data.total, per_page: data.per_page });
         ui.pendingCount = data.pending_count;
+        failed.value = false;
       } catch (error) {
-        toastError(error, 'Rezervácie sa nepodarilo načítať.');
+        if (thisLoad !== lastLoad) return;
+        failed.value = true; // the old rows would belong to another filter
+        store.checkAccess(error);
       } finally {
-        loading.value = false;
+        if (thisLoad === lastLoad) loading.value = false;
       }
     }
 
@@ -637,14 +646,14 @@ export const ReservationsView = defineComponent({
 
     return {
       statusOptions,
-      loading, rows, meta, filters, groups, detailId, creating, workerColors, hasFilters,
+      loading, failed, rows, meta, filters, groups, detailId, creating, workerColors, hasFilters,
       load, setWhen, quickRange, clearFilters, exportCsv, openDetail, closeModal, approve,
       fmtDate, relativeDay, weekday, plural, formatPrice, STATUS_META, todayISO,
     };
   },
   template: `
     <div>
-      <a-page-head title="Rezervácie" :subtitle="meta.total + ' ' + plural(meta.total, 'rezervácia', 'rezervácie', 'rezervácií') + (hasFilters ? ' podľa filtra' : ' – nadchádzajúce')">
+      <a-page-head title="Rezervácie" :subtitle="failed || (loading && !rows.length) ? '' : meta.total + ' ' + plural(meta.total, 'rezervácia', 'rezervácie', 'rezervácií') + (hasFilters ? ' podľa filtra' : ' – nadchádzajúce')">
         <button class="adm-btn is-soft" @click="exportCsv" title="Stiahnuť ako tabuľku pre Excel"><i class="fa-solid fa-file-csv"></i><span class="hide-sm"> Export</span></button>
         <router-link class="adm-btn is-primary" to="/sprava/rezervacie/nova"><i class="fa-solid fa-plus"></i> Nová rezervácia</router-link>
       </a-page-head>
@@ -670,7 +679,8 @@ export const ReservationsView = defineComponent({
         </div>
       </div>
 
-      <div v-if="loading && !rows.length" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Načítavam…</div>
+      <load-failed v-if="failed" skin="panel" :busy="loading" @retry="load(meta.page)" />
+      <div v-else-if="loading && !rows.length" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Načítavam…</div>
       <div v-else-if="!rows.length" class="adm-card"><a-empty icon="fa-calendar-xmark" text="Žiadne rezervácie nezodpovedajú filtru." /></div>
       <template v-else>
         <div v-for="g in groups" :key="g.date" class="adm-card" :style="{ opacity: loading ? .6 : 1 }">

@@ -198,6 +198,15 @@ def prepare_reservation_data(reservation):
     }
     return data
 
+def _time_taken():
+    return JsonResponse({
+        'status': 'error',
+        'error_code': 'TIME_SLOT_TAKEN',
+        'message_sk': 'Tento čas je už obsadený. Vyberte si prosím iný.',
+        'message_en': 'This time has already been taken. Please choose another one.'
+    }, status=409)
+
+
 def create_reservation(request):
     if request.method != 'POST':
         return JsonResponse({
@@ -406,12 +415,7 @@ def create_reservation(request):
         )
         
         if conflicting_reservations.exists():
-            return JsonResponse({
-                'status': 'error',
-                'error_code': 'TIME_SLOT_TAKEN',
-                'message_sk': 'Tento čas je už obsadený. Vyberte si prosím iný.',
-                'message_en': 'This time has already been taken. Please choose another one.'
-            }, status=409)
+            return _time_taken()
         
         # Load config (own copy – a shared one would be emptied by a parallel request)
         config = load_config()
@@ -485,7 +489,12 @@ def create_reservation(request):
             updated_at=datetime.now(),
             consent_at=datetime.now() if json_data.get('consent') else None,
         )
-        
+
+        # Somebody else may have taken the time between the check above and this moment: the one stored first keeps it.
+        if conflicting_reservations.filter(id__lt=new_reservation.id).exists():
+            new_reservation.delete()
+            return _time_taken()
+
         log_change(request, 'create', 'reservation',
                    (f'Nová rezervácia (vytvoril admin): ' if is_superuser else 'Nová rezervácia od klienta: ') + reservation_label(new_reservation),
                    obj=new_reservation, actor_name=name_surname,
@@ -1027,11 +1036,20 @@ def add_personal_note(request):
         return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'}, status=403)
     if request.method == 'POST':
         json_data = json.loads(request.body)
+        note = str(json_data.get('note') or '').strip()
+        limit = Reservation._meta.get_field('personal_note').max_length
+        if len(note) > limit:  # never cut, the admin shortens it
+            return JsonResponse({
+                'status': 'error',
+                'error_code': 'NOTE_TOO_LONG',
+                'message_sk': f'Poznámka má {len(note)} znakov, zmestí sa najviac {limit}. Skráťte ju, prosím.',
+                'message_en': f'The note has {len(note)} characters, the limit is {limit}. Please shorten it.',
+            }, status=400)
 
         try:
             reservation = Reservation.objects.get(id=json_data.get('id'))
             old_note = reservation.personal_note or ''
-            reservation.personal_note = json_data.get('note')
+            reservation.personal_note = note
             reservation.save()
             log_change(request, 'update', 'reservation', 'Upravená interná poznámka: ' + reservation_label(reservation), obj=reservation,
                        changes=[change('personal_note', 'Interná poznámka', old_note, reservation.personal_note or '')])

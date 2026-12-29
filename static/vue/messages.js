@@ -64,6 +64,7 @@ export const messages = {
       delete: 'Vymazať',
       search: 'Hľadať',
       unauthorized: 'Táto časť je dostupná len po prihlásení s oprávnením.',
+      pageFailed: 'Stránku sa nepodarilo otvoriť. Skontrolujte pripojenie a skúste to znova.',
       backHome: 'Späť na domov',
     },
     auth: {
@@ -465,6 +466,10 @@ export const messages = {
       nextReservation: 'Ďalšia rezervácia: {day} o {time}',
       noNextReservation: 'Ďalšia rezervácia zatiaľ nie je.',
       fromMorning: 'Zobraziť od 7:00',
+      over: 'Prebehla',
+      olderNotHere: 'Rezervácie pred {day} tu nie sú zobrazené.',
+      olderOpen: 'Otvoriť v prehľade rezervácií',
+      noteFailed: 'Poznámku sa nepodarilo uložiť. Skontrolujte pripojenie a skúste to znova.',
     },
   },
   en: {
@@ -531,6 +536,7 @@ export const messages = {
       delete: 'Delete',
       search: 'Search',
       unauthorized: 'This section is available only after signing in with the right access.',
+      pageFailed: 'The page could not be opened. Check your connection and try again.',
       backHome: 'Back home',
     },
     auth: {
@@ -932,6 +938,10 @@ export const messages = {
       nextReservation: 'Next reservation: {day} at {time}',
       noNextReservation: 'There is no next reservation yet.',
       fromMorning: 'Show from 7:00',
+      over: 'Took place',
+      olderNotHere: 'Reservations before {day} are not shown here.',
+      olderOpen: 'Open in the list of reservations',
+      noteFailed: 'The note could not be saved. Check your connection and try again.',
     },
   },
 };

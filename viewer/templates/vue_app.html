@@ -16,6 +16,8 @@
     <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/mandala.png' %}">
     {% if canonical %}<link rel="canonical" href="{{ canonical }}">{% endif %}
     <link rel="icon" type="image/x-icon" href="{% static 'images/favicon.png' %}">
+    {# The app asks for this first, but only when all its files are here #}
+    <link rel="preload" href="/api/bootstrap/" as="fetch" crossorigin>
     <link rel="stylesheet" href="{% static 'fontawesome/css/all.css' %}">
     <link rel="stylesheet" href="{% static 'css/bootstrap.min.css' %}">
     {# The page is drawn only after the scripts, so start loading its fonts now. The administration has no Cormorant headings. #}
@@ -26,12 +28,73 @@
     <link rel="preload" href="{% static 'fonts/cormorant-garamond-latin-ext.woff2' %}" as="font" type="font/woff2" crossorigin>
     {% endif %}
     <link rel="stylesheet" href="{% static 'css/vue-app.css' %}">
+    {# Here and not in vue-app.css, so it does not depend on it. A usual load is over before the delay, so nothing flashes. #}
+    <style>
+        .boot{display:grid;justify-items:center;align-content:center;gap:12px;min-height:100vh;min-height:100svh;padding:24px;box-sizing:border-box;background:#f7f2ea;color:#1e2c2f;text-align:center;font-size:16px;line-height:1.5;opacity:0;animation:boot-in .25s .3s forwards}
+        .boot img{width:120px;height:auto;animation:boot-breathe 2.4s ease-in-out infinite}
+        .boot p,.boot h1,.boot ul{margin:0;padding:0;max-width:26rem}
+        .boot p{color:#4d5b60}
+        .boot h1{font:700 32px/1.15 'Cormorant Garamond',Georgia,serif}
+        .boot ul{display:flex;flex-wrap:wrap;justify-content:center;gap:0 24px;list-style:none}
+        .boot a{display:inline-flex;align-items:center;min-height:44px;color:#0b5755;font-weight:700;text-underline-offset:3px}
+        .boot button{min-height:52px;margin-top:8px;padding:10px 28px;border:0;border-radius:999px;background:#0f7e7a linear-gradient(135deg,transparent,#0b5755);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+        .boot :is(a,button):focus-visible{outline:3px solid #0f7e7a;outline-offset:3px}
+        .boot-failed{display:grid;justify-items:center;gap:8px}
+        .boot:not(.is-failed) .boot-failed>*,.boot.is-failed .boot-wait,.boot:not(.is-trying) .boot-trying,.boot.is-trying .boot-again{display:none}
+        .boot.is-trying button{opacity:.75}
+        .boot.is-failed{opacity:1;animation:none}
+        .boot.is-failed img{animation:none}
+        @keyframes boot-in{to{opacity:1}}
+        @keyframes boot-breathe{50%{opacity:.55}}
+        @media (prefers-reduced-motion:reduce){.boot img{animation:none}}
+    </style>
 </head>
 <body>
-    <div id="app"></div>
-    <noscript>{% if language_code == 'en' %}Please turn on JavaScript, this website needs it to work.{% else %}Pre správne fungovanie stránky je potrebné povoliť JavaScript.{% endif %}</noscript>
+    {# Vue replaces the content of #app when it starts. #}
+    <div id="app"><div id="boot" class="boot">
+        {# The same address as in the menu, so the logo is not downloaded twice #}
+        <img src="/static/images/mandala-logo.webp" alt="" width="288" height="192">
+        <p class="boot-wait" role="status">{% if language_code == 'en' %}Loading…{% else %}Načítavam…{% endif %}</p>
+        <div class="boot-failed" role="alert">
+            <h1>{% if language_code == 'en' %}The website has not loaded yet{% else %}Web sa zatiaľ nenačítal{% endif %}</h1>
+            <p>{% if language_code == 'en' %}Check your connection and try again.{% else %}Skontrolujte pripojenie a skúste to znova.{% endif %}</p>
+            {% if phones %}<p>{% if language_code == 'en' %}You can also call us:{% else %}Môžete nám aj zavolať:{% endif %}</p><ul>{% for phone in phones %}<li><a href="{{ phone.link }}">{% if phone.label %}{{ phone.label }}: {% endif %}{{ phone.number }}</a></li>{% endfor %}</ul>{% endif %}
+            <button type="button" onclick="siteBoot.retry()">{% if language_code == 'en' %}<span class="boot-again">Try again</span><span class="boot-trying">Loading…</span>{% else %}<span class="boot-again">Skúsiť znova</span><span class="boot-trying">Načítavam…</span>{% endif %}</button>
+        </div>
+    </div></div>
+    <script>
+        // Before the app starts: when a script fails or nothing comes for 10 s, the page says so instead of staying empty.
+        // It gives nothing up, the app may still start by itself. main.js calls wait() and done() and replaces retry().
+        (function () {
+            var root = document.getElementById('boot');
+            var timer;
+            function onError(event) {
+                var file = event.target !== window && event.target;
+                if (!file || (file.tagName === 'SCRIPT' && !file.hasAttribute('data-optional'))) fail();
+            }
+            function fail() {
+                clearTimeout(timer);
+                root.classList.remove('is-trying');
+                root.classList.add('is-failed');
+            }
+            function wait() {
+                clearTimeout(timer);
+                if (root.classList.contains('is-failed')) root.classList.add('is-trying'); // the message stays, only the button says it
+                timer = setTimeout(fail, 10000);
+            }
+            window.siteBoot = {
+                wait: wait,
+                fail: fail,
+                retry: function () { location.reload(); },
+                done: function () { clearTimeout(timer); window.removeEventListener('error', onError, true); },
+            };
+            window.addEventListener('error', onError, true);
+            wait();
+        }());
+    </script>
+    <noscript><style>.boot{display:none}</style>{% if language_code == 'en' %}Please turn on JavaScript, this website needs it to work.{% else %}Pre správne fungovanie stránky je potrebné povoliť JavaScript.{% endif %}</noscript>
 
-    <script src="{% static 'scripts/sweetalert2@11.js' %}"></script>
+    <script src="{% static 'scripts/sweetalert2@11.js' %}" data-optional></script>
     <script src="{% static 'scripts/vue3.global.prod.js' %}"></script>
     <script src="{% static 'scripts/vue-router4.global.prod.js' %}"></script>
     <script src="{% static 'scripts/vue-i18n9.global.prod.js' %}"></script>

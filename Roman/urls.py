@@ -42,6 +42,7 @@ from viewer.views import approve_reservation_mail, get_all_reservations_data, vu
 
 
 handler404 = 'viewer.views.page_not_found'
+handler500 = 'viewer.views.server_error'
 
 urlpatterns = [
     path('', vue_app, name='homepage'),

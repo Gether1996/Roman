@@ -188,7 +188,9 @@ export async function confirmDialog({ title, text = '', html = '', confirm = 'Po
   return result.isConfirmed;
 }
 
-export async function promptDialog({ title, text = '', label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200 }) {
+/** With `save` (returns a promise) the window stays open with the text until it is saved. `maxLength` 0 = the server tells what is too long,
+ *  the browser would silently cut a pasted text. */
+export async function promptDialog({ title, text = '', label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200, save = null }) {
   const result = await window.Swal.fire({
     ...swalBase,
     title,
@@ -197,11 +199,16 @@ export async function promptDialog({ title, text = '', label = '', value = '', p
     inputLabel: label,
     inputValue: value,
     inputPlaceholder: placeholder,
-    inputAttributes: { maxlength: String(maxLength) },
+    inputAttributes: maxLength ? { maxlength: String(maxLength) } : {},
     showCancelButton: true,
     confirmButtonText: confirm,
     cancelButtonText: cancel,
     inputValidator: (v) => (required && !String(v || '').trim() ? 'Toto pole je povinné.' : null),
+    ...(save ? {
+      showLoaderOnConfirm: true,
+      preConfirm: (v) => save(v ?? '').then(() => v ?? '')
+        .catch((error) => window.Swal.showValidationMessage(errorMessage(error, 'Uloženie zlyhalo. Skontrolujte pripojenie a skúste to znova.'))),
+    } : {}),
   });
   return result.isConfirmed ? (result.value ?? '') : null;
 }

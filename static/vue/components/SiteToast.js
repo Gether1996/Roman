@@ -18,7 +18,7 @@ export const SiteToast = defineComponent({
   template: `
     <div class="site-toast" role="status" :style="{ top: top + 'px' }">
       <transition name="toast">
-        <p v-if="store.notice"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>{{ store.notice }}</p>
+        <p v-if="store.notice"><i class="fa-solid" :class="store.noticeFailed ? 'fa-circle-exclamation' : 'fa-circle-check'" aria-hidden="true"></i>{{ store.notice }}</p>
       </transition>
     </div>
   `,

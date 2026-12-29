@@ -1496,6 +1496,8 @@ a[x-apple-data-detectors] {
   color: #8a4b06;
 }
 
+.res-status-badge.status-past { background: rgba(30, 44, 47, .08); color: #4d5b60; }
+
 .res-status-badge.status-cancelled {
   background: rgba(30, 44, 47, 0.06);
   color: var(--muted);
@@ -2816,6 +2818,9 @@ html:has(.list-bar) body { overflow-x: visible; } /* body would be its own scrol
   padding: 1rem 1.1rem; border-radius: var(--radius-md); background: var(--danger-soft); border: 1px solid rgba(184, 59, 94, .2);
 }
 .stage-error p { margin: 0; flex: 1 1 14rem; line-height: 1.5; }
+.load-failed { margin-bottom: 1rem; }
+.load-failed.is-panel { border-radius: 12px; background: #fbeaef; }
+.load-failed.is-panel .adm-btn { min-height: 2.75rem; }
 
 /* ==========================================================================
    Booking (/reservation/): one step at a time, price bar / side summary.

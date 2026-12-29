@@ -16,6 +16,10 @@ async function csrfToken() {
   return getCookie('csrftoken');
 }
 
+const GET_LIMIT = 20000;
+
+/** Reading gives up after 20 s, so the page can say it. Sending never does: it may have been done although the answer has not come.
+ *  An own `signal` replaces the limit. */
 export async function fetchJSON(url, options = {}) {
   const config = {
     credentials: 'same-origin',
@@ -30,6 +34,8 @@ export async function fetchJSON(url, options = {}) {
   const method = (config.method || 'GET').toUpperCase();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     config.headers['X-CSRFToken'] = await csrfToken();
+  } else if (!config.signal && AbortSignal.timeout) {
+    config.signal = AbortSignal.timeout(GET_LIMIT);
   }
 
   const response = await fetch(url, config);

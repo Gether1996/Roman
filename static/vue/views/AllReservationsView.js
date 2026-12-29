@@ -6,6 +6,7 @@ import { searchedMassages, store, storedMassage } from '../store.js';
 import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
 import { dateTime, isoOf, longDate, plainDate, shortDate, typedDate } from '../utils/dates.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
+import { LoadFailed } from '../components/LoadFailed.js';
 
 // Stored in Slovak, so the values stay whatever the language of the page is; only the text is translated
 const STATUSES = [
@@ -15,9 +16,12 @@ const STATUSES = [
 
 export const AllReservationsView = defineComponent({
   name: 'AllReservationsView',
+  components: { LoadFailed },
   setup() {
     const { t, locale } = useI18n();
+    const { query: asked } = VueRouter.useRoute(); // ?when=past or ?date=2026-10-20 from the calendar
     const loading = ref(true);
+    const failed = ref(false);
     const reservations = ref([]);
     const pagination = reactive({
       current_page: 1,
@@ -29,7 +33,7 @@ export const AllReservationsView = defineComponent({
       name_surname: '',
       email: '',
       phone_number: '',
-      date: '',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(asked.date || '') ? asked.date.split('-').reverse().join('.') : '',
       slot: '',
       type: '',
       worker: '',
@@ -37,7 +41,7 @@ export const AllReservationsView = defineComponent({
       special_request: '',
       status: '',
     });
-    const when = ref('upcoming');
+    const when = ref(filters.date ? 'all' : asked.when === 'past' ? 'past' : 'upcoming');
     const waiting = reactive({ count: 0, latest: [] }); // what waits for approval, whatever is shown below
     // From the nearest one; only the past and everything together starts with the latest one
     const order = computed(() => (when.value === 'past' || (when.value === 'all' && !filters.date) ? 'desc' : 'asc'));
@@ -94,6 +98,11 @@ export const AllReservationsView = defineComponent({
         reservations.value = data.reservations || [];
         Object.assign(pagination, data.pagination || {});
         Object.assign(waiting, data.waiting || {});
+        failed.value = false;
+      } catch (error) {
+        if (thisLoad !== lastLoad) return;
+        failed.value = true; // the old rows would belong to another filter
+        store.checkAccess(error);
       } finally {
         if (thisLoad === lastLoad) loading.value = false;
       }
@@ -242,29 +251,20 @@ export const AllReservationsView = defineComponent({
     async function promptNote(reservation) {
       const result = await window.Swal.fire({
         title: t('admin.addNoteFull'),
-        input: 'text',
+        input: 'textarea',
         inputValue: reservation.personal_note || '',
-        inputAttributes: { maxlength: 200 },
+        showLoaderOnConfirm: true,
+        // The window stays open with the text until it is saved
+        preConfirm: (note) => fetchJSON('/add_personal_note/', { method: 'POST', body: JSON.stringify({ id: reservation.id, note: note || '' }) })
+          .then((response) => { if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response }); })
+          .catch((error) => window.Swal.showValidationMessage(localizedBackendMessage(error.data, store.language, t('admin.noteFailed')))),
         showCancelButton: true,
         confirmButtonText: t('common.save'),
         cancelButtonText: t('reservation.back'),
         confirmButtonColor: '#0f7e7a',
       });
 
-      if (!result.isConfirmed) {
-        return;
-      }
-
-      try {
-        const response = await fetchJSON('/add_personal_note/', {
-          method: 'POST',
-          body: JSON.stringify({ id: reservation.id, note: result.value || '' }),
-        });
-        if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response });
-        loadReservations(pagination.current_page);
-      } catch (error) {
-        showFailure(error);
-      }
+      if (result.isConfirmed) loadReservations(pagination.current_page);
     }
 
     async function promptResend(reservation) {
@@ -323,11 +323,15 @@ export const AllReservationsView = defineComponent({
     }
 
     async function saveFilesPerPage(value) {
-      await fetchJSON('/save_settings/', {
-        method: 'POST',
-        body: JSON.stringify({ files_per_page: value }),
-      });
-      loadReservations(1);
+      try {
+        await fetchJSON('/save_settings/', {
+          method: 'POST',
+          body: JSON.stringify({ files_per_page: value }),
+        });
+        loadReservations(1);
+      } catch (error) {
+        showFailure(error);
+      }
     }
 
     watch(filters, queueReload, { deep: true });
@@ -348,6 +352,7 @@ export const AllReservationsView = defineComponent({
       STATUSES,
       store,
       loading,
+      failed,
       reservations,
       pagination,
       filters,
@@ -409,7 +414,7 @@ export const AllReservationsView = defineComponent({
       <template v-else>
 
         <!-- What waits for approval, the last one first: the e-mail about a new reservation leads here -->
-        <div v-if="waiting.count && !isFiltered" class="glass-panel res-waiting">
+        <div v-if="waiting.count && !isFiltered && !failed" class="glass-panel res-waiting">
           <div class="res-waiting-head">
             <h2>{{ t('admin.waitingTitle') }} <span class="res-filter-count">{{ waiting.count }}</span></h2>
             <button v-if="waiting.count > waiting.latest.length" type="button" class="booking-link" @click="showWaiting">{{ t('admin.showAll') }}</button>
@@ -498,8 +503,10 @@ export const AllReservationsView = defineComponent({
           </div>
         </div>
 
+        <load-failed v-if="failed" :busy="loading" @retry="loadReservations()" />
+
         <!-- Cards on phones and tablets -->
-        <div v-if="asCards" ref="resultsTop" class="res-cards" :aria-busy="loading">
+        <div v-else-if="asCards" ref="resultsTop" class="res-cards" :aria-busy="loading">
           <div v-if="!reservations.length" class="glass-panel res-table-empty">
             <p>{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
             <button v-if="!loading && isFiltered && when !== 'all'" type="button" class="btn btn-secondary-soft" @click="setWhen('all')">{{ t('admin.searchAll') }}</button>
@@ -629,7 +636,7 @@ export const AllReservationsView = defineComponent({
         </div>
 
         <!-- Pagination -->
-        <div class="res-pagination">
+        <div v-if="!failed" class="res-pagination">
           <button class="btn btn-secondary-soft" :disabled="pagination.current_page <= 1" :aria-label="t('admin.prev')" @click="goToPage(pagination.current_page - 1)">
             <i class="fa-solid fa-chevron-left"></i>
           </button>

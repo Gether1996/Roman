@@ -6,14 +6,16 @@ import { store } from '../store.js';
 import { loadFullCalendar } from '../utils/assets.js';
 import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
 import { calendarLocale, eventContent, foldMorning, isPhoneCalendar, localISO, readCalendar, shortTitle, whenParts } from '../utils/calendar.js';
-import { longDate, shortDate } from '../utils/dates.js';
+import { longDate, plainDate, shortDate } from '../utils/dates.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
+import { LoadFailed } from '../components/LoadFailed.js';
 
 // The same colours the server gives to the events (Reservation.get_color)
 const COLORS = { Roman: '#0f7e7a', Evka: '#db2777' };
 
 export const CalendarAdminView = defineComponent({
   name: 'CalendarAdminView',
+  components: { LoadFailed },
   setup() {
     const { t, locale } = useI18n();
     const router = VueRouter.useRouter();
@@ -24,7 +26,8 @@ export const CalendarAdminView = defineComponent({
     const phone = ref(isPhoneCalendar());
     const bar = reactive({ title: '', onToday: true }); // our own buttons, on a phone only
     const colours = ref(false);
-    const hint = reactive({ empty: false, next: '', folded: false });
+    const hint = reactive({ empty: false, next: '', folded: false, older: null });
+    let firstDay = ''; // older reservations are not here
     let wholeDay = false; // the free morning was unfolded
     let wideView = 'timeGridWeek'; // the view to return to when a phone or tablet is turned back
 
@@ -52,7 +55,9 @@ export const CalendarAdminView = defineComponent({
       bar.title = shortTitle(calendar.view, locale.value);
       bar.onToday = localISO(calendar.view.currentStart) <= now && now < localISO(calendar.view.currentEnd);
       hint.folded = foldMorning(calendar, state, phone.value && !wholeDay);
-      hint.empty = state.empty;
+      const [from, to] = [calendar.view.currentStart, calendar.view.currentEnd].map((date) => localISO(date).slice(0, 10));
+      hint.older = from < firstDay ? { path: '/all_reservations/', query: calendar.view.type === 'timeGridDay' ? { date: from } : { when: 'past' } } : null;
+      hint.empty = state.empty && !(hint.older && to <= firstDay);
       hint.next = state.next;
     }
 
@@ -71,10 +76,21 @@ export const CalendarAdminView = defineComponent({
       calendar.gotoDate(hint.next.slice(0, 10));
     }
 
+    const olderLabel = () => t('admin.olderNotHere', { day: plainDate(firstDay, locale.value) });
     const nextLabel = () => t('admin.nextReservation', whenParts(hint.next, locale.value));
 
     async function reloadEvents() {
-      const data = await fetchJSON('/api/admin-calendar/');
+      let data;
+      try {
+        data = await fetchJSON('/api/admin-calendar/');
+      } catch (error) { // the calendar would show what is not true any more
+        calendar?.destroy();
+        calendar = null;
+        failed.value = true;
+        store.checkAccess(error);
+        return;
+      }
+      if (!calendar) return;
       calendar.getEventSources().forEach((source) => source.remove());
       calendar.addEventSource(data.events || []);
     }
@@ -82,6 +98,7 @@ export const CalendarAdminView = defineComponent({
     async function showReservation(event) {
       const { phone: phoneNumber, email, worker, active } = event.extendedProps;
       const pending = active !== 'True';
+      const past = localISO(event.end) <= localISO(new Date()); // nothing to approve or cancel any more
       const day = longDate(event.startStr.slice(0, 10), locale.value);
       const row = (icon, html) => `<li><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${html}</span></li>`;
       const describe = `${event.title}, ${day} ${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}`;
@@ -92,12 +109,12 @@ export const CalendarAdminView = defineComponent({
           row('fa-user', escapeHtml(worker)),
           phoneNumber ? row('fa-phone', `<a href="${phoneHref(phoneNumber)}">${escapeHtml(phoneNumber)}</a>`) : '',
           email ? row('fa-envelope', `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>`) : '',
-          row('fa-pen', `<a href="/sprava/rezervacie/${Number(event.id)}" data-edit>${t('admin.editReservation')}</a>`),
-        ].join('')}</ul><span class="res-status-badge ${pending ? 'status-pending' : 'status-ok'}">${t(pending ? 'admin.pending' : 'admin.approved')}</span>`,
-        showConfirmButton: pending,
+          row(past ? 'fa-arrow-right' : 'fa-pen', `<a href="/sprava/rezervacie/${Number(event.id)}" data-edit>${t(past ? 'admin.openDetail' : 'admin.editReservation')}</a>`),
+        ].join('')}</ul><span class="res-status-badge ${pending ? 'status-pending' : 'status-ok'}">${t(pending ? 'admin.pending' : 'admin.approved')}</span>${past ? ` <span class="res-status-badge status-past">${t('admin.over')}</span>` : ''}`,
+        showConfirmButton: pending && !past,
         confirmButtonText: t('admin.approve'),
         confirmButtonColor: '#0f7e7a',
-        showDenyButton: true,
+        showDenyButton: !past,
         denyButtonText: t('profile.cancelReservation'),
         denyButtonColor: '#b45309',
         showCancelButton: true,
@@ -135,17 +152,19 @@ export const CalendarAdminView = defineComponent({
         return;
       }
 
-      failed.value = false;
       loading.value = true;
       let data;
       try {
         [data] = await Promise.all([fetchJSON('/api/admin-calendar/'), loadFullCalendar()]);
       } catch (error) {
         failed.value = true;
+        store.checkAccess(error);
         return;
       } finally {
         loading.value = false;
       }
+      failed.value = false;
+      firstDay = data.first_day;
 
       // C2 FIX: Wait for Vue to flush DOM before calendarRoot.value is available
       await nextTick();
@@ -218,6 +237,7 @@ export const CalendarAdminView = defineComponent({
       showMorning,
       openNext,
       nextLabel,
+      olderLabel,
       t,
     };
   },
@@ -234,11 +254,8 @@ export const CalendarAdminView = defineComponent({
         <router-link class="btn btn-primary-strong" to="/">{{ t('common.backHome') }}</router-link>
       </div>
 
-      <div v-else-if="loading" class="glass-panel centered-copy">{{ t('common.loading') }}</div>
-      <div v-else-if="failed" class="glass-panel centered-copy" role="alert">
-        <p>{{ t('reservation.loadFailed') }}</p>
-        <button type="button" class="btn btn-secondary-soft" @click="loadCalendar()">{{ t('reservation.retry') }}</button>
-      </div>
+      <load-failed v-else-if="failed" :busy="loading" @retry="loadCalendar" />
+      <div v-else-if="loading" class="glass-panel centered-copy" role="status">{{ t('common.loading') }}</div>
 
       <div v-else>
         <div v-if="phone" class="cal-bar">
@@ -251,6 +268,10 @@ export const CalendarAdminView = defineComponent({
           <span><i class="cal-dot" style="background:#0f7e7a"></i>Roman</span>
           <span><i class="cal-dot" style="background:#db2777"></i>Evka</span>
           <span><i class="cal-dot is-waiting"></i>{{ t('admin.waitingStripe') }}</span>
+        </div>
+        <div v-if="hint.older" class="cal-next">
+          <span>{{ olderLabel() }}</span>
+          <router-link class="booking-link" :to="hint.older">{{ t('admin.olderOpen') }}</router-link>
         </div>
         <div v-if="hint.empty" class="cal-next">
           <span>{{ t('admin.nothingHere') }}</span>

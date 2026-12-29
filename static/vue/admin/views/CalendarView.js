@@ -1,8 +1,9 @@
 const { defineComponent, reactive, ref, computed, watch, onMounted, onBeforeUnmount } = Vue;
 
-import { api, toastError, nowISO, todayISO } from '../ui.js';
+import { api, nowISO, todayISO } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
+import { LoadFailed } from '../../components/LoadFailed.js';
 import { loadFullCalendar } from '../../utils/assets.js';
 import { eventContent, foldMorning, isPhoneCalendar, readCalendar, shortTitle, whenParts } from '../../utils/calendar.js';
 
@@ -18,7 +19,7 @@ function writePref(key, value) {
 
 export const CalendarView = defineComponent({
   name: 'CalendarView',
-  components: { ...adminComponents },
+  components: { ...adminComponents, LoadFailed },
   setup() {
     const router = VueRouter.useRouter();
     const root = ref(null);
@@ -31,7 +32,8 @@ export const CalendarView = defineComponent({
     const onToday = ref(true);
     const hint = reactive({ empty: false, next: '', folded: false });
     let calendar = null;
-    let busy = false;
+    const busy = ref(false);
+    const failed = ref(false);
     let known = ''; // the next reservation after the loaded days
     let lastFetch = 0;
     let wholeDay = false; // the free morning was unfolded
@@ -65,7 +67,7 @@ export const CalendarView = defineComponent({
       title.value = phone.value ? shortTitle(open, 'sk') : open.title;
       view.value = open.type === 'agenda' ? 'listWeek' : open.type;
       onToday.value = open.currentStart <= new Date(now) && new Date(now) < open.currentEnd;
-      if (busy) { // nothing is known about these days yet
+      if (busy.value) { // nothing is known about these days yet
         hint.empty = false;
         return;
       }
@@ -104,20 +106,30 @@ export const CalendarView = defineComponent({
       const thisFetch = lastFetch;
       try {
         const data = await api.get(`/api/admin/calendar/?${params}`);
-        if (thisFetch === lastFetch) known = data.next || '';
+        if (thisFetch === lastFetch) {
+          known = data.next || '';
+          failed.value = false;
+        }
         success(data.events || []);
       } catch (error) {
-        toastError(error, 'Kalendár sa nepodarilo načítať.');
+        if (thisFetch === lastFetch) {
+          failed.value = true;
+          store.checkAccess(error);
+        }
         failure(error);
       }
     }
 
     async function init() {
+      busy.value = true;
       try {
         await loadFullCalendar();
+        failed.value = false;
       } catch (error) {
-        toastError(error, 'Kalendár sa nepodarilo načítať.');
+        failed.value = true;
         return;
+      } finally {
+        busy.value = false;
       }
       if (!root.value) return; // the admin has left meanwhile
       const initial = viewFor(readPref(VIEW_KEY, phone.value ? 'listWeek' : 'timeGridWeek'));
@@ -149,7 +161,7 @@ export const CalendarView = defineComponent({
         datesSet: readSoon,
         eventsSet: readSoon,
         loading(state) {
-          busy = state;
+          busy.value = state;
           readSoon();
         },
         windowResize() {
@@ -192,6 +204,9 @@ export const CalendarView = defineComponent({
       calendar.render();
     }
 
+    const retry = () => (calendar ? refetch() : init());
+    watch(failed, (value) => { if (!value) calendar?.updateSize(); }, { flush: 'post' }); // it was hidden
+
     watch([worker, showCancelled], () => {
       writePref(WORKER_KEY, worker.value);
       refetch();
@@ -203,7 +218,7 @@ export const CalendarView = defineComponent({
       calendar = null;
     });
 
-    return { root, worker, showCancelled, title, view, views, therapists, changeView, phone, filtersOpen, onToday, hint, nextLabel, showMorning,
+    return { root, busy, failed, retry, worker, showCancelled, title, view, views, therapists, changeView, phone, filtersOpen, onToday, hint, nextLabel, showMorning,
       activeFilters: computed(() => (worker.value ? 1 : 0) + (showCancelled.value ? 1 : 0)),
       openNext: () => { wholeDay = false; calendar?.gotoDate(hint.next.slice(0, 10)); },
       prev: () => move('prev'), next: () => move('next'), today: () => move('today') };
@@ -252,13 +267,14 @@ export const CalendarView = defineComponent({
             <span><span class="adm-dot" style="background:#94a3b8;opacity:.6"></span> voľno</span>
           </div>
         </div>
-        <div v-if="hint.empty" class="cal-next">
+        <load-failed v-if="failed" skin="panel" :busy="busy" @retry="retry" />
+        <div v-else-if="hint.empty" class="cal-next">
           <span>Žiadna rezervácia.</span>
           <button v-if="hint.next" type="button" class="booking-link" @click="openNext">{{ nextLabel }}</button>
           <span v-else>Ďalšia rezervácia zatiaľ nie je.</span>
         </div>
-        <button v-if="hint.folded" type="button" class="cal-morning" @click="showMorning"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i> Zobraziť od 7:00</button>
-        <div class="adm-calendar"><div ref="root"></div></div>
+        <button v-if="hint.folded && !failed" type="button" class="cal-morning" @click="showMorning"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i> Zobraziť od 7:00</button>
+        <div v-show="!failed" class="adm-calendar"><div ref="root"></div></div>
       </div>
     </div>
   `,

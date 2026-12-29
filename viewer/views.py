@@ -1,4 +1,3 @@
-import configparser
 import logging
 from datetime import datetime
 
@@ -13,13 +12,13 @@ from django.utils.decorators import decorator_from_middleware
 from django.utils.translation import activate
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from Roman.backend_funcs.content import get_content
-from Roman.backend_funcs.system_config import reload_config
+from Roman.backend_funcs.content_defaults import DEFAULT_CONTENT
+from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import log_change, reservation_label
-from Roman.backend_funcs.emails import email_client, one_line, phone_link, service_names, term_parts
+from Roman.backend_funcs.emails import contact_details, email_client, one_line, phone_link, service_names, term_parts
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, approve_waiting, check_approve_token, prepare_reservation_data
 from viewer.models import Reservation
 
-config = configparser.ConfigParser()
 logger = logging.getLogger(__name__)
 
 
@@ -29,6 +28,20 @@ def page_language(request):
         return 'en' if request.session.get('django_language') == 'en' else 'sk'
     except Exception:
         return 'sk'
+
+
+def server_error(request):
+    """The page for a failure of the server (500). The database may be what has failed, so nothing here needs it; without the session
+    the language is not known and the page says it in both."""
+    try:
+        request.session.get('django_language')
+        both = False
+    except Exception:
+        both = True
+    response = error_page(request, 500, ('Na webe nastala chyba', 'Skúste to, prosím, znova o chvíľu.'),
+                          ('Something went wrong on the website', 'Please try again in a moment.'), retry=True, both=both)
+    response['Referrer-Policy'] = 'no-referrer'  # the address may carry a signed link
+    return response
 
 
 def error_page(request, status, sk, en, **context):
@@ -47,7 +60,7 @@ def page_not_found(request, exception=None):
 def get_all_reservations_data(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'}, status=403)
-    reload_config(config)
+    config = load_config()
     filters = {
         'name_surname': request.GET.get('name_surname', ''),
         'email': request.GET.get('email', ''),
@@ -240,14 +253,17 @@ def vue_app(request):
     activate(language_code)
     meta = {'title': 'Masáže Vlčince', 'description': ''}
     try:
-        general = get_content()['general']
+        content = get_content()
+        general = content['general']
         meta['title'] = general['seo_title'].get(language_code) or general['seo_title'].get('sk') or general['site_name']
         meta['description'] = general['seo_description'].get(language_code) or general['seo_description'].get('sk') or ''
         meta['site_name'] = general['site_name']
     except Exception as exc:  # never break the page because of content
         logger.error('Content load failed: %s', exc)
+        content = DEFAULT_CONTENT
     return render(request, 'vue_app.html', {
         'language_code': language_code,
         'meta': meta,
+        'phones': contact_details(content['contact'])['phones'],  # for the message when the scripts or the data do not come
         'canonical': f"{getattr(settings, 'SITE_URL', '').rstrip('/')}{request.path}",
     })
