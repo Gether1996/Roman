@@ -23,7 +23,7 @@ from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.audit import (AREA_LABELS, RESERVATION_FIELDS, SECTION_LABELS, change, diff_dicts, diff_snapshots,
                                        log_change, reservation_label, reservation_snapshot)
 from Roman.backend_funcs.content_defaults import VALID_DURATIONS, WORKERS
-from Roman.backend_funcs.emails import send_reservation_email
+from Roman.backend_funcs.emails import email_client
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, booking_break, slot_blocking_reservations
 from viewer.models import (
     AlreadyMadeReservation,
@@ -404,11 +404,11 @@ def reservation_update(request, reservation_id):
         log_change(request, 'update', 'reservation', 'Upravená rezervácia: ' + reservation_label(reservation), obj=reservation, changes=diffs)
 
     moved = new_start != old_start or new_end != old_end or worker != old_worker
-    mail_sent = False
-    if moved and data.get('notify') and reservation.email and not is_cancelled(reservation):
-        mail_sent = send_reservation_email('changed', reservation, previous=(old_start, old_end, old_worker))
+    client_email = ''  # nobody asked for an e-mail
+    if moved and data.get('notify') and not is_cancelled(reservation):
+        client_email = email_client('changed', reservation, previous=(old_start, old_end, old_worker))
 
-    return JsonResponse({'status': 'success', 'reservation': serialize_reservation(reservation, service_price_map()), 'mail_sent': mail_sent})
+    return JsonResponse({'status': 'success', 'reservation': serialize_reservation(reservation, service_price_map()), 'client_email': client_email})
 
 
 @superuser_required
@@ -448,7 +448,12 @@ def calendar_events(request):
             events.append({**base, 'start': off.date.strftime('%Y-%m-%d'), 'allDay': True})
         else:
             events.append({**base, 'start': f'{off.date:%Y-%m-%d}T{off.time_from:%H:%M}:00', 'end': f'{off.date:%Y-%m-%d}T{off.time_to:%H:%M}:00'})
-    return JsonResponse({'events': events})
+    # An empty day offers the way to the next reservation
+    after = Reservation.objects.filter(datetime_from__gte=max(datetime.now(), datetime.combine(end, datetime.min.time()))).exclude(status__in=CANCELLED_STATUSES)
+    if worker in WORKERS:
+        after = after.filter(worker=worker)
+    following = after.order_by('datetime_from').values_list('datetime_from', flat=True).first()
+    return JsonResponse({'events': events, 'next': following.strftime('%Y-%m-%dT%H:%M:%S') if following else ''})
 
 
 # ------------------------------------------------------------------ content

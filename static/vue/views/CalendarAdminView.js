@@ -1,58 +1,38 @@
-const { defineComponent, ref, onMounted, onBeforeUnmount, nextTick } = Vue;
+const { defineComponent, reactive, ref, onMounted, onBeforeUnmount, nextTick } = Vue;
 const { useI18n } = VueI18n;
 
-import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
+import { fetchJSON } from '../utils/api.js';
 import { store } from '../store.js';
 import { loadFullCalendar } from '../utils/assets.js';
-import { tellApproved } from '../utils/approval.js';
+import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
+import { eventContent, foldMorning, isPhoneCalendar, localISO, readCalendar, shortTitle, whenParts } from '../utils/calendar.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
+
+// The same colours the server gives to the events (Reservation.get_color)
+const COLORS = { Roman: '#0f7e7a', Evka: '#db2777' };
 
 export const CalendarAdminView = defineComponent({
   name: 'CalendarAdminView',
   setup() {
     const { t, locale } = useI18n();
+    const router = VueRouter.useRouter();
     const calendarRoot = ref(null);
     const loading = ref(true);
     const failed = ref(false);
     let calendar = null;
-    let mobile = isMobileCalendar();
+    const phone = ref(isPhoneCalendar());
+    const bar = reactive({ title: '', onToday: true }); // our own buttons, on a phone only
+    const colours = ref(false);
+    const hint = reactive({ empty: false, next: '', folded: false });
+    let wholeDay = false; // the free morning was unfolded
     let wideView = 'timeGridWeek'; // the view to return to when a phone or tablet is turned back
 
-    function isMobileCalendar() {
-      return window.innerWidth < 720;
-    }
+    const wideToolbar = { left: 'prev,next today', center: 'title', right: 'timeGridDay,timeGridWeek,dayGridMonth' };
 
-    function getHeaderToolbar() {
-      if (isMobileCalendar()) {
-        return {
-          left: 'prev,next',
-          center: 'title',
-          right: 'today',
-        };
-      }
-
-      return {
-        left: 'prev,next today',
-        center: 'title',
-        right: 'timeGridDay,timeGridWeek,dayGridMonth',
-      };
-    }
-
-    function getSlotDuration() {
-      return isMobileCalendar() ? '01:00:00' : '00:30:00';
-    }
-
-    function getHeight() {
-      return isMobileCalendar() ? 'max(26rem, calc(100vh - 14rem))' : 'max(30rem, calc(100vh - 22rem))';
-    }
-
-    function getEventMinHeight() {
-      return isMobileCalendar() ? 54 : 28;
-    }
-
-    function getEventShortHeight() {
-      return isMobileCalendar() ? 48 : 0;
-    }
+    /** A phone: our buttons in one row and as long as the day is, without a second scrollbar inside the page. */
+    const sizeOptions = () => (phone.value
+      ? { headerToolbar: false, dayHeaders: false, slotDuration: '01:00:00', height: 'auto', expandRows: false, eventMinHeight: 34 }
+      : { headerToolbar: wideToolbar, dayHeaders: true, slotDuration: '00:30:00', height: 'max(30rem, calc(100vh - 22rem))', expandRows: true, eventMinHeight: 28 });
 
     /** Morning reservations must not stay hidden above the visible part. */
     function scrollToFirstReservation() {
@@ -64,6 +44,34 @@ export const CalendarAdminView = defineComponent({
       calendar.scrollToTime({ hours: hours.length ? Math.min(...hours) : 8 });
     }
 
+    function readDay() {
+      if (!calendar) return;
+      const now = localISO(new Date());
+      const state = readCalendar(calendar, now);
+      bar.title = shortTitle(calendar.view, locale.value);
+      bar.onToday = localISO(calendar.view.currentStart) <= now && now < localISO(calendar.view.currentEnd);
+      hint.folded = foldMorning(calendar, state, phone.value && !wholeDay);
+      hint.empty = state.empty;
+      hint.next = state.next;
+    }
+
+    function move(step) {
+      wholeDay = false;
+      calendar[step]();
+    }
+
+    function showMorning() {
+      wholeDay = true;
+      readDay();
+    }
+
+    function openNext() {
+      wholeDay = false;
+      calendar.gotoDate(hint.next.slice(0, 10));
+    }
+
+    const nextLabel = () => t('admin.nextReservation', whenParts(hint.next, locale.value));
+
     async function reloadEvents() {
       const data = await fetchJSON('/api/admin-calendar/');
       calendar.getEventSources().forEach((source) => source.remove());
@@ -71,36 +79,51 @@ export const CalendarAdminView = defineComponent({
     }
 
     async function showReservation(event) {
-      const { phone, email, worker, active } = event.extendedProps;
+      const { phone: phoneNumber, email, worker, active } = event.extendedProps;
       const pending = active !== 'True';
       const day = event.start.toLocaleDateString(locale.value, { weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
       const row = (icon, html) => `<li><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${html}</span></li>`;
+      const describe = `${event.title}, ${day} ${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}`;
       const result = await window.Swal.fire({
         titleText: event.title,
         html: `<ul class="cal-detail">${[
           row('fa-clock', `${day}<br><strong>${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}</strong>`),
           row('fa-user', escapeHtml(worker)),
-          phone ? row('fa-phone', `<a href="${phoneHref(phone)}">${escapeHtml(phone)}</a>`) : '',
+          phoneNumber ? row('fa-phone', `<a href="${phoneHref(phoneNumber)}">${escapeHtml(phoneNumber)}</a>`) : '',
           email ? row('fa-envelope', `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>`) : '',
+          row('fa-pen', `<a href="/sprava/rezervacie/${Number(event.id)}" data-edit>${t('admin.editReservation')}</a>`),
         ].join('')}</ul><span class="res-status-badge ${pending ? 'status-pending' : 'status-ok'}">${t(pending ? 'admin.pending' : 'admin.approved')}</span>`,
         showConfirmButton: pending,
         confirmButtonText: t('admin.approve'),
         confirmButtonColor: '#0f7e7a',
+        showDenyButton: true,
+        denyButtonText: t('profile.cancelReservation'),
+        denyButtonColor: '#b45309',
         showCancelButton: true,
         cancelButtonText: t('common.close'),
         cancelButtonColor: '#5b686c',
+        didOpen: (popup) => popup.querySelector('[data-edit]').addEventListener('click', (click) => {
+          click.preventDefault();
+          window.Swal.close();
+          router.push(`/sprava/rezervacie/${Number(event.id)}`);
+        }),
       });
-      if (!result.isConfirmed) return;
 
+      const contact = { phone: phoneNumber, email };
       try {
-        const response = await fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: event.id }) });
-        await tellApproved(t, response, { phone, email });
+        if (result.isConfirmed) {
+          const response = await fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: event.id }) });
+          await tellResult(t, 'approved', response, contact);
+        } else if (result.isDenied) {
+          const note = await askCancelMessage(t, describe, email);
+          if (note === null) return;
+          const response = await fetchJSON('/deactivate_reservation_by_admin/', { method: 'DELETE', body: JSON.stringify({ id: event.id, note }) });
+          await tellResult(t, 'cancelled', response, contact);
+        } else {
+          return;
+        }
       } catch (error) {
-        await window.Swal.fire({
-          icon: 'error',
-          title: localizedBackendMessage(error.data, store.language, t('reservation.failed')),
-          confirmButtonColor: '#0f7e7a',
-        });
+        await tellRefused(t, error);
       }
       await reloadEvents();
     }
@@ -128,59 +151,38 @@ export const CalendarAdminView = defineComponent({
       if (!calendarRoot.value) return; // the admin has left meanwhile
 
       calendar = new window.FullCalendar.Calendar(calendarRoot.value, {
-        initialView: isMobileCalendar() ? 'timeGridDay' : 'timeGridWeek',
-        headerToolbar: getHeaderToolbar(),
-        slotDuration: getSlotDuration(),
+        initialView: phone.value ? 'timeGridDay' : 'timeGridWeek',
+        ...sizeOptions(),
         slotMinTime: '07:00',
         slotMaxTime: '22:00',
         slotLabelFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
         slotLabelInterval: '01:00',
         allDaySlot: false,
         firstDay: 1,
-        expandRows: !isMobileCalendar(),
         nowIndicator: true,
-        height: getHeight(),
         scrollTime: '08:00:00',
         scrollTimeReset: false,
         // Only after the new view is drawn, it would start at scrollTime again.
-        datesSet: () => setTimeout(scrollToFirstReservation),
+        datesSet: () => setTimeout(() => {
+          readDay();
+          if (!phone.value) scrollToFirstReservation();
+        }),
+        eventsSet: () => setTimeout(readDay),
         eventInteractive: true,
-        eventMinHeight: getEventMinHeight(),
-        eventShortHeight: getEventShortHeight(),
         slotEventOverlap: false,
         eventOverlap: false,
         locale: locale.value,
         events: data.events || [],
         eventContent(arg) {
-          if (arg.view.type === 'dayGridMonth') {
-            return undefined;
-          }
-
-          const wrapper = document.createElement('div');
-          wrapper.className = `fc-admin-event${mobile ? ' is-mobile' : ''}`;
-
-          const title = document.createElement('strong');
-          title.textContent = arg.event.title;
-          wrapper.appendChild(title);
-
-          const time = document.createElement('span');
-          time.className = 'fc-admin-event-time';
-          time.textContent = arg.timeText;
-          wrapper.appendChild(time);
-
-          return { domNodes: [wrapper] };
+          const { worker, active } = arg.event.extendedProps;
+          return eventContent(arg, worker, active !== 'True', COLORS[worker]);
         },
         windowResize() {
-          if (isMobileCalendar() === mobile) return;
-          mobile = !mobile;
-          if (mobile) wideView = calendar.view.type;
-          calendar.setOption('headerToolbar', getHeaderToolbar());
-          calendar.setOption('slotDuration', getSlotDuration());
-          calendar.setOption('height', getHeight());
-          calendar.setOption('expandRows', !mobile);
-          calendar.setOption('eventMinHeight', getEventMinHeight());
-          calendar.setOption('eventShortHeight', getEventShortHeight());
-          calendar.changeView(mobile ? 'timeGridDay' : wideView);
+          if (isPhoneCalendar() === phone.value) return;
+          phone.value = !phone.value;
+          if (phone.value) wideView = calendar.view.type;
+          Object.entries(sizeOptions()).forEach(([option, value]) => calendar.setOption(option, value));
+          calendar.changeView(phone.value ? 'timeGridDay' : wideView);
         },
         eventClick: (info) => showReservation(info.event),
       });
@@ -192,6 +194,7 @@ export const CalendarAdminView = defineComponent({
     onBeforeUnmount(() => {
       if (calendar) {
         calendar.destroy();
+        calendar = null;
       }
     });
 
@@ -201,12 +204,20 @@ export const CalendarAdminView = defineComponent({
       loading,
       failed,
       loadCalendar,
+      phone,
+      bar,
+      colours,
+      hint,
+      move,
+      showMorning,
+      openNext,
+      nextLabel,
       t,
     };
   },
   template: `
     <section class="page-section container-shell">
-      <div class="section-header">
+      <div class="section-header admin-header">
         <span class="section-kicker">Admin</span>
         <h1>{{ t('admin.calendarTitle') }}</h1>
       </div>
@@ -223,11 +234,24 @@ export const CalendarAdminView = defineComponent({
       </div>
 
       <div v-else>
-        <div class="cal-legend">
+        <div v-if="phone" class="cal-bar">
+          <button type="button" class="cal-bar-button" :aria-label="t('admin.prev')" @click="move('prev')"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+          <strong aria-live="polite">{{ bar.title }}</strong>
+          <button type="button" class="cal-bar-button" :aria-label="t('admin.next')" @click="move('next')"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+          <button v-if="!bar.onToday" type="button" class="cal-bar-button" @click="move('today')">{{ t('admin.today') }}</button>
+          <button type="button" class="cal-bar-button" :aria-expanded="colours" aria-controls="cal-colours" @click="colours = !colours">{{ t('admin.colours') }}</button>
+        </div>
+        <div v-show="!phone || colours" id="cal-colours" class="cal-legend">
           <span><i class="cal-dot" style="background:#0f7e7a"></i>Roman</span>
           <span><i class="cal-dot" style="background:#db2777"></i>Evka</span>
-          <span><i class="cal-dot" style="background:#d97706"></i>{{ t('admin.pending') }}</span>
+          <span><i class="cal-dot is-waiting"></i>{{ t('admin.waitingStripe') }}</span>
         </div>
+        <div v-if="hint.empty" class="cal-next">
+          <span>{{ t('admin.nothingHere') }}</span>
+          <button v-if="hint.next" type="button" class="booking-link" @click="openNext">{{ nextLabel() }}</button>
+          <span v-else>{{ t('admin.noNextReservation') }}</span>
+        </div>
+        <button v-if="hint.folded" type="button" class="cal-morning" @click="showMorning"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i> {{ t('admin.fromMorning') }}</button>
         <div class="glass-panel calendar-shell calendar-shell-admin">
           <div ref="calendarRoot"></div>
         </div>

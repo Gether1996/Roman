@@ -20,7 +20,7 @@ from django.utils.http import urlsafe_base64_encode
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs import emails
-from Roman.backend_funcs.reservation import approve_token
+from Roman.backend_funcs.reservation import approve_token, approve_waiting
 from viewer.models import AlreadyMadeReservation, AuditLog, GalleryPhoto, Reservation, SiteContent, SiteContentRevision, TurnedOffDay, VoucherPhoto
 
 
@@ -396,6 +396,29 @@ class ApproveLinkTests(BaseTest):
         self.assertEqual(approve(self.make())['client_email'], 'none')
         with patch.object(EmailMultiAlternatives, 'send', side_effect=OSError('down')), self.assertLogs('Roman.backend_funcs.emails', 'ERROR'):
             self.assertEqual(approve(self.make(email='a@test.sk')), {'status': 'success', 'client_email': 'failed'})
+
+    def test_second_approval_sends_nothing(self):
+        self.client.force_login(self.admin)
+        approve = lambda: self.post('/approve_reservation/', {'id': r.id})
+        for first in (lambda: self.client.post(self.url(r)), approve):  # by the link from the e-mail, by another open list
+            r = self.make(email='a@test.sk', consent_at=datetime.now())
+            mail.outbox.clear()
+            first()
+            again = approve()
+            self.assertEqual((again.status_code, again.json()['error_code'], len(mail.outbox)), (409, 'ALREADY_APPROVED', 1))
+            self.assertIn('už schválená', again.json()['message_sk'])
+        self.assertEqual(AuditLog.objects.filter(action='approve').count(), 2)
+
+    def test_cancellation_between_the_two_queries_wins(self):
+        self.client.force_login(self.admin)
+        r = self.make(email='a@test.sk')
+        def cancelled_meanwhile(reservation):
+            Reservation.objects.filter(id=reservation.id).update(status='Zrušená zákazníkom')
+            return approve_waiting(reservation)
+        with patch('Roman.backend_funcs.reservation.approve_waiting', cancelled_meanwhile):
+            response = self.post('/approve_reservation/', {'id': r.id})
+        r.refresh_from_db()
+        self.assertEqual((response.json()['error_code'], r.active, len(mail.outbox)), ('ALREADY_CANCELLED', False, 0))
 
     def test_button_needs_the_csrf_token(self):
         r = self.make(consent_at=datetime.now(), email='a@test.sk')
@@ -863,7 +886,7 @@ class ReservationEmailTests(BaseTest):
         self.assertEqual(len(mail.outbox), 1)
 
     def test_change_shows_the_previous_time(self):
-        self.assertTrue(self.move(date='2099-01-16', time_from='14:30', worker='Evka').json()['mail_sent'])
+        self.assertTrue(self.move(date='2099-01-16', time_from='14:30', worker='Evka').json()['client_email'] == 'sent')
         subject, text, html = self.parts()
         self.assertEqual(subject, 'Zmena rezervácie: pi 16. 1. o 14:30 / Changed')
         self.assertEqual((mail.outbox[-1].to, self.attachments()), (['anna@test.sk'], [('rezervacia.ics', 'text/calendar')]))
@@ -1024,7 +1047,7 @@ class ReservationEmailTests(BaseTest):
                 self.assertEqual(self.post('/create_reservation/', self.booking(), Client()).status_code, 200)
                 self.assertEqual(self.approve_by_link().status_code, 200)
                 self.assertEqual(self.post('/resend_confirmation/', {'id': self.reservation.id}).status_code, 500)
-                self.assertFalse(self.move(time_from='12:00').json()['mail_sent'])
+                self.assertEqual(self.move(time_from='12:00').json()['client_email'], 'failed')
                 self.assertEqual(self.cancel().json()['status'], 'success')
             self.assertEqual(len(log.output), 6)
             self.assertNotRegex(''.join(log.output), 'tajné|podpis|Anna|anna@')
@@ -1061,6 +1084,49 @@ class AdminReservationTests(BaseTest):
         self.assertEqual(ok.status_code, 200)
         forced = self.post(f'/api/admin/reservations/{self.b.id}/update/', {'time_from': '10:30', 'duration': 60, 'force': True})
         self.assertEqual(forced.status_code, 200)
+
+    def test_cancellation_and_change_tell_whether_the_email_left(self):
+        cancel = lambda r: self.client.delete('/deactivate_reservation_by_admin/', json.dumps({'id': r.id, 'note': 'Prepáčte'}), content_type='application/json').json()['client_email']
+        move = lambda **data: self.post(f'/api/admin/reservations/{self.b.id}/update/', data).json()['client_email']
+        self.assertEqual(move(time_from='14:00', notify=True), 'none')
+        Reservation.objects.update(email='a@test.sk')
+        self.assertEqual((move(time_from='15:00'), move(personal_note='x', notify=True)), ('', ''))  # not asked for, nothing moved
+        self.assertEqual((move(time_from='14:00', notify=True), cancel(self.a)), ('sent', 'sent'))
+        with patch.object(EmailMultiAlternatives, 'send', side_effect=OSError('down')), self.assertLogs('Roman.backend_funcs.emails', 'ERROR'):
+            self.assertEqual((move(time_from='15:00', notify=True), cancel(self.b)), ('failed', 'failed'))
+
+    def test_list_upcoming_past_and_waiting(self):
+        now = datetime.now().replace(microsecond=0)
+        Reservation.objects.all().delete()
+        def make(name, hours, state='Schválená', created=0):
+            return Reservation.objects.create(name_surname=name, worker='Roman', status=state, active=state == 'Schválená', datetime_from=now + timedelta(hours=hours),
+                                              datetime_to=now + timedelta(hours=hours + 1), created_at=now - timedelta(hours=created))
+        make('dávno', -50), make('teraz', -0.5), make('ďalej', 90, 'Čaká sa schválenie', 5), make('skoro', 5), make('zrušená', 3, 'Zrušená zákazníkom')
+        for i in range(3):
+            make(f'nová {i}', 100 + i, 'Čaká sa schválenie', 3 - i)
+        make('zmeškaná', -30, 'Čaká sa schválenie')
+        def names(**params):
+            data = self.client.get('/get_all_reservations_data/', params).json()
+            return [r['name_surname'] for r in data['reservations']], data
+        upcoming, data = names(when='upcoming', order='asc')
+        self.assertEqual(upcoming, ['teraz', 'skoro', 'ďalej', 'nová 0', 'nová 1', 'nová 2'])
+        self.assertEqual((data['waiting']['count'], [r['name_surname'] for r in data['waiting']['latest']]), (4, ['nová 2', 'nová 1', 'nová 0']))
+        self.assertEqual(names(when='past', order='desc')[0], ['zmeškaná', 'dávno'])
+        self.assertEqual(names(when='upcoming', status='Zrušená')[0], ['zrušená'])
+        self.assertEqual(len(names(order='asc')[0]), 9)  # without "when" everything, as before
+        first, second = (names(when='upcoming', order='asc', max_per_page='4', page=page) for page in (1, 2))
+        self.assertEqual((first[0] + second[0], first[1]['pagination']['total_pages']), (upcoming, 2))
+        self.assertGreater(names(max_per_page='9999')[1]['pagination']['files_per_page'], 0)
+        self.assertEqual(names(max_per_page='x')[1]['pagination'], names()[1]['pagination'])
+
+    def test_empty_day_in_calendar_knows_the_next_reservation(self):
+        day = self.a.datetime_from.date()
+        calendar = lambda shift, **more: self.client.get('/api/admin/calendar/', {'start': day + timedelta(days=shift), 'end': day + timedelta(days=shift), **more}).json()['next']
+        self.assertEqual(calendar(-1), f'{day}T10:00:00')
+        self.assertEqual(calendar(-1, worker='Evka'), f'{day}T13:00:00')
+        self.assertEqual((calendar(1), calendar(-400)), ('', f'{day}T10:00:00'))
+        Reservation.objects.filter(id=self.a.id).update(status='Zrušená Masérom', active=False)
+        self.assertEqual(calendar(-1), f'{day}T13:00:00')
 
     def test_list_and_dashboard_have_no_earnings(self):
         data = self.client.get('/api/admin/reservations/?when=all').json()

@@ -210,7 +210,7 @@ export const AdminLayout = defineComponent({
               <span class="adm-toggle-track"><span class="adm-toggle-thumb"></span></span>
               <span>EN preklady</span>
             </label>
-            <router-link to="/sprava/rezervacie/nova" class="adm-btn is-primary is-sm" :class="{ 'is-repeated': repeatsNewReservation }" title="Nová rezervácia"><i class="fa-solid fa-plus"></i><span class="hide-sm"> Nová rezervácia</span></router-link>
+            <router-link to="/sprava/rezervacie/nova" class="adm-btn is-primary is-sm" :class="{ 'is-repeated': repeatsNewReservation, 'is-calendar': currentItem?.to === '/sprava/kalendar' }" title="Nová rezervácia"><i class="fa-solid fa-plus"></i><span class="hide-sm"> Nová rezervácia</span></router-link>
             <router-link to="/" class="adm-btn is-soft is-sm adm-back-web" title="Späť na web">
               <i class="fa-solid fa-arrow-left"></i><span class="hide-sm"> Späť na web</span>
             </router-link>

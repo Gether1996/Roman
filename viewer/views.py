@@ -14,7 +14,7 @@ from Roman.backend_funcs.content import get_content
 from Roman.backend_funcs.system_config import reload_config
 from Roman.backend_funcs.audit import log_change, reservation_label
 from Roman.backend_funcs.emails import email_client, one_line, phone_link, term_parts
-from Roman.backend_funcs.reservation import CANCELLED_STATUSES, check_approve_token, prepare_reservation_data
+from Roman.backend_funcs.reservation import CANCELLED_STATUSES, approve_waiting, check_approve_token, prepare_reservation_data
 from viewer.models import Reservation
 
 config = configparser.ConfigParser()
@@ -38,7 +38,20 @@ def get_all_reservations_data(request):
     }
 
     reservations_per_page = int(config['settings']['reservations_per_page'])
+    try:  # a phone asks for shorter pages than the setting
+        per_page = max(1, min(reservations_per_page, int(request.GET.get('max_per_page') or reservations_per_page)))
+    except ValueError:
+        per_page = reservations_per_page
+    now = datetime.now()
+    waiting = Reservation.objects.filter(active=False, datetime_to__gte=now).exclude(status__in=CANCELLED_STATUSES)
     all_reservations_obj = Reservation.objects.all()
+    when = request.GET.get('when', 'all')
+    if when == 'upcoming':  # what is going to happen; the cancelled ones only when they are asked for
+        all_reservations_obj = all_reservations_obj.filter(datetime_to__gte=now)
+        if not filters['status']:
+            all_reservations_obj = all_reservations_obj.exclude(status__in=CANCELLED_STATUSES)
+    elif when == 'past':
+        all_reservations_obj = all_reservations_obj.filter(datetime_to__lt=now)
     sort_by = request.GET.get('sort_by', 'datetime_from')
     if sort_by not in ('datetime_from', 'created_at', 'name_surname', 'worker', 'status'):
         sort_by = 'datetime_from'
@@ -87,11 +100,11 @@ def get_all_reservations_data(request):
         all_reservations_obj = all_reservations_obj.filter(datetime_from__in=[reservation.datetime_from for reservation in all_reservations_obj_filtered])
 
     if order == 'asc' and sort_by:
-        all_reservations_obj = all_reservations_obj.order_by(str(sort_by))
+        all_reservations_obj = all_reservations_obj.order_by(str(sort_by), 'id')
     elif order == 'desc' and sort_by:
-        all_reservations_obj = all_reservations_obj.order_by(f'-{sort_by}')
+        all_reservations_obj = all_reservations_obj.order_by(f'-{sort_by}', '-id')
 
-    paginator = Paginator(all_reservations_obj, reservations_per_page)
+    paginator = Paginator(all_reservations_obj, per_page)
     page = request.GET.get('page', 1)
     try:
         loaded_reservations = paginator.page(page)
@@ -113,7 +126,12 @@ def get_all_reservations_data(request):
             'files_per_page': reservations_per_page,
             'has_previous': loaded_reservations.has_previous(),
             'has_next': loaded_reservations.has_next(),
-        }
+        },
+        # Regardless of the filters, the one that came last is the first
+        'waiting': {
+            'count': waiting.count(),
+            'latest': [prepare_reservation_data(reservation) for reservation in waiting.order_by('-created_at', '-id')[:3]],
+        },
     }
     return JsonResponse(response_data, safe=False)
 
@@ -163,10 +181,7 @@ def _approve_page(request, reservation_id, token):
     refused = getattr(request, 'csrf_refused', False)
     context = {'just_approved': False}
     if request.method == 'POST' and not refused:
-        # In one step, so a double click cannot send two e-mails and a cancellation made meanwhile is never overwritten
-        context['just_approved'] = bool(Reservation.objects.filter(id=reserv.id, active=False).exclude(status__in=CANCELLED_STATUSES)
-                                        .update(active=True, status='Schválená'))
-        reserv.refresh_from_db()
+        context['just_approved'] = approve_waiting(reserv)
         if context['just_approved']:
             log_change(request, 'approve', 'reservation', 'Schválená rezervácia (odkazom z e-mailu): ' + reservation_label(reserv),
                        obj=reserv, actor_name='Odkaz zo schvaľovacieho e-mailu')

@@ -214,6 +214,8 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - The address of that page has the token in it: never cached, `Referrer-Policy: no-referrer`. Only while the page has the form it is `same-origin`,
   because with `no-referrer` browsers send `Origin: null` and the CSRF check refuses the form.
 - Via admin UI: `POST /approve_reservation/` (superuser only).
+- Every place approves through `approve_waiting()` (`reservation.py`): one conditional `UPDATE`, only what still waits. Approving again from an old list sends nothing
+  (`409 ALREADY_APPROVED`), the page says so calmly and loads the list again.
 - On approval: `active=True`, `status="Schválená"`, confirmation email sent to client. Every place then says the truth about it (`client_email`, section 11):
   sent / failed (phone and "send it again") / the client has no e-mail.
 - A cancelled reservation is never approved (`409 ALREADY_CANCELLED`): its time may be taken again.
@@ -222,7 +224,7 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - Client cancels: `DELETE /deactivate_reservation/` — `active=False`, `status="Zrušená zákazníkom"`, notification email to salon. The `reason` is optional.
   The profile offers it for approved and waiting reservations. Only an own one (`Reservation.user`, 403), not past (400) and not cancelled yet (409).
 - Admin cancels: `DELETE /deactivate_reservation_by_admin/` — `note` is the message for the client, stored in `cancellation_reason` (over 254 characters → 400, never cut),
-  `personal_note` stays untouched, email to client. Already cancelled → 409.
+  `personal_note` stays untouched, email to client, the answer has `client_email`. Already cancelled → 409.
 - `POST /resend_confirmation/` works only for an approved reservation (409 `NOT_APPROVED`), the e-mail says "confirmed".
 - Admin deletes entirely: `DELETE /delete_reservation/`.
 
@@ -301,8 +303,8 @@ Hours stored as `HH:MM` strings.
 - Phones, address, map and e-mail come from the content section `contact`, never hardcode them.
 - Text from people is escaped in HTML, one line in the subject (name at most 40 characters); links are only http(s), tel and mailto. The internal note never gets in.
 - A failure of a template or of the sending never breaks saving, approving or cancelling: only the kind, the reservation id and the type of the error are logged, never the content or the signed link.
-- When somebody has to know how it ended, use `email_client(kind, reservation)`: `sent`, `failed` or `none` (no address). `create_reservation` and `approve_reservation` return it as
-  `client_email`; never tell anybody an e-mail was sent without it.
+- When somebody has to know how it ended, use `email_client(kind, reservation)`: `sent`, `failed` or `none` (no address). `create_reservation`, `approve_reservation`, `deactivate_reservation_by_admin`
+  and `/api/admin/reservations/<id>/update/` (empty when nobody asked for an e-mail) return it as `client_email`; never tell anybody an e-mail was sent without it.
 - `received` goes to one address (letter case aside) at most 5 times in 24 hours, counted from `Reservation.created_at` without the admin's bookings (`limited`).
   The limit never stops the reservation, the e-mail for the salon or a confirmation, and the client sees no error.
 - Emails sent in these situations:
@@ -383,7 +385,19 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 The profile shows the upcoming reservations from the nearest one, the past and cancelled ones below (5, then more on request). `GET /api/my-reservations/` sends no name,
 phone or e-mail. "Rezervovať znova" opens step 1 with the same therapist and massage through `bookingChoice.js`, nothing goes to the address.
 
-`all_reservations` defaults to sorting by `datetime_from` descending with pagination. Reservation data itself is loaded via `GET /get_all_reservations_data/` (AJAX) with filter and sort params.
+`/all_reservations/` opens with what is going to happen, from the nearest one; "Minulé" and "Všetky" are one tap away. The data come from `GET /get_all_reservations_data/`, everything is filtered and paged on the server:
+- `when` = `upcoming` (not over yet, the cancelled ones only with a `status` filter), `past`, `all` (also when it is missing). A picked date switches to `all`, so that day is whole.
+- `max_per_page` only shortens the pages: cards ask for 20, the table uses the setting of the admin (`reservations_per_page`).
+- `waiting` = how many future reservations wait for approval and the last 3 that came, regardless of the filters. They are above the list, because the e-mail about a new reservation leads here.
+- On a phone (up to 640 px) a card shows when, who, what and the phone, the rest is under "Viac"; a waiting one has "Schváliť" and "Zrušiť" right away. The name opens the detail in `/sprava/`,
+  closing it returns where it was opened (`closeModal` in `ReservationsView.js`).
+- In the table a row has at most 3 lines of notes, a click shows them whole.
+
+Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin/` has only what has not started yet, `/sprava/kalendar` everything):
+- In the week the time and the therapist come first and the name after them; colour = therapist, amber = waiting with a stripe in the colour of the therapist.
+- `eventContent` must return something for every view: FullCalendar shows an empty event for `undefined`.
+- A phone (up to 719 px) has the buttons in one or two rows, the rest under "Farby" / "Filtre"; the free morning is folded, so the first reservation is at most 330 px from the top.
+  The agenda starts today. An empty day offers the next reservation (`next` of `/api/admin/calendar/`).
 
 ---
 
@@ -464,6 +478,7 @@ CalendarAdminView.js, SettingsView.js) – the user menu links there, e-mails li
 `/all_reservations/` is a table above 1240 px and cards below (phones, tablets); a new column or action belongs to both.
 Django admin (`/admin/`) is kept as "Pokročilá správa dát".
 
+- The dashboard on a phone: what waits (whole name, "Schváliť" and "Zrušiť" with words), today, tomorrow, then the numbers.
 - `/sprava/rezervacie` shows a line per reservation only when the card is wide enough for it with "Schváliť" (container query in `admin.css`, about 860 px), otherwise cards.
   Touch devices (`pointer: coarse`) get targets of at least 44 px, a mouse keeps the dense look.
 - Frontend: `static/vue/admin/` (`AdminLayout.js`, `ui.js`, `components.js`, `useContent.js`, `views/*`),

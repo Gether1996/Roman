@@ -182,6 +182,26 @@ export function toastApproved(response, phone) {
   }
 }
 
+/** The same after a cancellation or a change of the time; `client_email` is empty when nobody asked for an e-mail. */
+export function toastEmailed(done, response, phone) {
+  const call = phone ? `Zavolajte mu na ${phone}.` : 'Dajte mu vedieť inak.';
+  if (response.client_email === 'sent') {
+    toast(`${done} Klientovi odišiel e-mail.`);
+  } else if (response.client_email === 'failed') {
+    toast(`${done} E-mail sa klientovi nepodarilo odoslať. ${call}`, 'error', 12000);
+  } else if (response.client_email === 'none') {
+    toast(`${done} Klient nemá e-mail. ${call}`, 'success', 8000);
+  } else {
+    toast(done);
+  }
+}
+
+/** Refused approval: that somebody has approved it meanwhile is not a mistake. */
+export function toastRefused(error) {
+  if (error.data?.error_code === 'ALREADY_APPROVED') toast(errorMessage(error), 'info', 6000);
+  else toastError(error);
+}
+
 const swalBase = {
   confirmButtonColor: '#0f7e7a',
   cancelButtonText: 'Zrušiť',
@@ -205,10 +225,11 @@ export async function confirmDialog({ title, text = '', html = '', confirm = 'Po
   return result.isConfirmed;
 }
 
-export async function promptDialog({ title, label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200 }) {
+export async function promptDialog({ title, text = '', label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200 }) {
   const result = await window.Swal.fire({
     ...swalBase,
     title,
+    text,
     input: textarea ? 'textarea' : 'text',
     inputLabel: label,
     inputValue: value,

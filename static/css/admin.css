@@ -348,12 +348,23 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 .adm-calendar .fc .fc-button-primary:disabled { opacity: .5; }
 .adm-calendar .fc-event { border-radius: 6px; cursor: pointer; }
 .adm-calendar .fc-bg-event { opacity: .22; }
+.adm-calendar .fc-list-event.fc-event-past td { color: var(--a-muted); }
 .adm-calendar .fc-timegrid-now-indicator-line { border-color: #ef4444; }
-.adm-cal-event { padding: 2px 4px; overflow: hidden; line-height: 1.2; }
-.adm-cal-event strong { display: block; font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.adm-cal-event span { font-size: .72rem; opacity: .9; }
 .adm-legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .84rem; color: var(--a-muted); align-items: center; }
 .adm-legend span { display: inline-flex; gap: .4rem; align-items: center; }
+.adm-legend .cal-dot { flex: none; margin: 0; }
+.adm-cal-card { padding: 1rem; }
+.adm-cal-card .adm-legend { margin-left: auto; }
+.adm-btn-group.is-wide { display: flex; margin-bottom: .6rem; flex-wrap: nowrap; }
+.adm-btn-group.is-wide button { flex: 1 1 auto; padding-inline: .3rem; }
+@media (max-width: 719px) {
+  .adm-cal-page-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the bar above says "Kalendár" */
+  .adm-cal-page-head .adm-page-actions { display: none; }
+  .adm-cal-card { padding: .6rem; }
+  .adm-cal-card .adm-legend { margin-left: 0; }
+  .adm-calendar .fc-timeGridDay-view .fc-col-header { display: none; } /* the day is in the bar above */
+  .adm-calendar .fc-list-day-cushion { padding-block: .45rem; }
+}
 
 /* ---------- mini bars ---------- */
 .adm-bars { display: flex; align-items: flex-end; gap: .6rem; height: 150px; padding-top: .5rem; }
@@ -486,6 +497,24 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 /* ---------- topbar: one line, the way out is always visible ---------- */
 @media (max-width: 1280px) {
   .adm-today, .adm-topbar .is-repeated { display: none; }
+}
+@media (max-width: 719px) {
+  .adm-topbar .is-repeated.is-calendar { display: inline-flex; } /* there the heading with the button is hidden */
+}
+
+/* ---------- dashboard on a phone: whole names, buttons with words ---------- */
+@media (max-width: 680px) {
+  .adm-dash .adm-row { flex-wrap: wrap; align-items: flex-start; gap: .1rem .9rem; }
+  .adm-dash .adm-row-time { min-width: 72px; }
+  .adm-dash .adm-row-main strong { white-space: normal; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.35; }
+  .adm-dash .adm-row > .adm-badge { margin: .2rem 0 0 calc(72px + .9rem); }
+  .adm-dash .adm-row.is-waiting { padding: .85rem 0; }
+  .adm-dash .is-waiting .adm-row-time { flex: 1 0 100%; color: var(--a-amber); }
+  .adm-dash .is-waiting .adm-row-time::first-letter { text-transform: uppercase; }
+  .adm-dash .is-waiting .adm-row-main { flex: 1 0 100%; }
+  .adm-dash .is-waiting .adm-row-actions { flex: 1 0 100%; gap: .6rem; margin-top: .55rem; }
+  .adm-dash .is-waiting .adm-row-actions .is-success { flex: 1.6; background: var(--a-brand); color: #fff; }
+  .adm-dash .is-waiting .adm-row-actions .is-soft { flex: 1; }
 }
 
 /* ---------- reservations: one line while it fits the card, otherwise a small card ----------

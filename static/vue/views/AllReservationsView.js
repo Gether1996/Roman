@@ -3,7 +3,7 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
-import { tellApproved } from '../utils/approval.js';
+import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 export const AllReservationsView = defineComponent({
@@ -30,19 +30,31 @@ export const AllReservationsView = defineComponent({
       special_request: '',
       status: '',
     });
-    const sortBy = ref('datetime_from');
-    const order = ref('desc');
+    const when = ref('upcoming');
+    const waiting = reactive({ count: 0, latest: [] }); // what waits for approval, whatever is shown below
+    // From the nearest one; only the past and everything together starts with the latest one
+    const order = computed(() => (when.value === 'past' || (when.value === 'all' && !filters.date) ? 'desc' : 'asc'));
     let debounceTimer = null;
+    let lastLoad = 0;
 
     // The table with all its columns needs a wide screen; phones and tablets get cards.
     const cardsQuery = window.matchMedia('(max-width: 1240px)');
     const asCards = ref(cardsQuery.matches);
-    const onWidthChange = (event) => { asCards.value = event.matches; };
+    const phoneQuery = window.matchMedia('(max-width: 640px)');
+    const onPhone = ref(phoneQuery.matches);
+    const onWidthChange = () => {
+      const long = asCards.value;
+      asCards.value = cardsQuery.matches;
+      onPhone.value = phoneQuery.matches;
+      if (long !== asCards.value) loadReservations(1); // cards have shorter pages
+    };
+    const opened = reactive(new Set()); // reservations with everything shown (card on a phone, note in the table)
+    const toggle = (id) => (opened.has(id) ? opened.delete(id) : opened.add(id));
     const filtersOpen = ref(false);
     const resultsTop = ref(null);
     const isFiltered = computed(() => Object.values(filters).some(Boolean));
     const hiddenFilters = computed(() => Object.entries(filters)
-      .filter(([key, value]) => value && !['name_surname', 'date'].includes(key)).length);
+      .filter(([key, value]) => value && key !== 'name_surname' && (onPhone.value || key !== 'date')).length);
     // The filter itself stays a text (also "12.2026" finds something), the picker needs YYYY-MM-DD.
     const pickedDate = computed(() => {
       const match = filters.date.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
@@ -56,25 +68,40 @@ export const AllReservationsView = defineComponent({
       }
 
       loading.value = true;
+      lastLoad += 1;
+      const thisLoad = lastLoad;
       const query = new URLSearchParams({
         ...filters,
         page: String(page),
-        sort_by: sortBy.value,
+        when: when.value,
         order: order.value,
+        ...(asCards.value ? { max_per_page: '20' } : {}),
       });
 
       try {
         const data = await fetchJSON(`/get_all_reservations_data/?${query.toString()}`);
+        if (thisLoad !== lastLoad) return; // a newer choice is on its way
         reservations.value = data.reservations || [];
         Object.assign(pagination, data.pagination || {});
+        Object.assign(waiting, data.waiting || {});
       } finally {
-        loading.value = false;
+        if (thisLoad === lastLoad) loading.value = false;
       }
     }
 
     function queueReload() {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => loadReservations(1), 250);
+    }
+
+    function setWhen(value) {
+      when.value = value;
+      loadReservations(1);
+    }
+
+    function showWaiting() {
+      when.value = 'upcoming';
+      filters.status = 'Čaká sa schválenie';
     }
 
     function quickDate(mode) {
@@ -103,6 +130,7 @@ export const AllReservationsView = defineComponent({
 
     function clearFilters() {
       Object.keys(filters).forEach((key) => { filters[key] = ''; });
+      when.value = 'upcoming';
       loadReservations(1);
     }
 
@@ -114,45 +142,43 @@ export const AllReservationsView = defineComponent({
       }
     }
 
-    function weekday(reservation) {
+    function dayOf(reservation) {
       const [day, month, year] = reservation.date.split('.');
-      return new Date(year, month - 1, day).toLocaleDateString(locale.value, { weekday: 'short' });
+      return new Date(year, month - 1, day);
     }
+
+    const weekday = (reservation) => dayOf(reservation).toLocaleDateString(locale.value, { weekday: 'short' });
+
+    /** "st 30. 12." – the year only when it could be mistaken */
+    function shortDay(reservation) {
+      const day = dayOf(reservation);
+      const far = Math.abs(day - new Date()) > 300 * 86400000;
+      return day.toLocaleDateString(locale.value === 'en' ? 'en-GB' : 'sk', {
+        weekday: 'short', day: 'numeric', month: locale.value === 'en' ? 'short' : 'numeric', ...(far ? { year: 'numeric' } : {}),
+      });
+    }
+
+    const hours = (reservation) => reservation.slot.replace('-', ' – ');
+    const noteLength = (r) => r.special_request.length + r.personal_note.length + r.cancellation_reason.length;
 
     const describe = (reservation) => `${reservation.name_surname}, ${reservation.date} ${reservation.slot}`;
 
     async function showFailure(error) {
-      await window.Swal.fire({
-        icon: 'error',
-        title: localizedBackendMessage(error.data, store.language, t('reservation.failed')),
-        confirmButtonColor: '#0f7e7a',
-      });
       loadReservations(pagination.current_page);
+      await tellRefused(t, error);
     }
 
     async function promptDeactivate(reservation) {
-      const result = await window.Swal.fire({
-        title: t('profile.cancelConfirm'),
-        text: describe(reservation),
-        input: 'text',
-        inputLabel: t(reservation.email ? 'admin.messageForClient' : 'admin.cancelReason'),
-        inputAttributes: { maxlength: 254 },
-        showCancelButton: true,
-        confirmButtonText: t('profile.cancelReservation'),
-        cancelButtonText: t('reservation.back'),
-        confirmButtonColor: '#b45309',
-      });
-
-      if (!result.isConfirmed) {
-        return;
-      }
+      const note = await askCancelMessage(t, describe(reservation), reservation.email);
+      if (note === null) return;
 
       try {
-        await fetchJSON('/deactivate_reservation_by_admin/', {
+        const response = await fetchJSON('/deactivate_reservation_by_admin/', {
           method: 'DELETE',
-          body: JSON.stringify({ id: reservation.id, note: result.value || '' }),
+          body: JSON.stringify({ id: reservation.id, note }),
         });
         loadReservations(pagination.current_page);
+        tellResult(t, 'cancelled', response, { phone: reservation.phone_number, email: reservation.email });
       } catch (error) {
         showFailure(error);
       }
@@ -178,7 +204,7 @@ export const AllReservationsView = defineComponent({
           body: JSON.stringify({ id: reservation.id }),
         });
         loadReservations(pagination.current_page);
-        tellApproved(t, response, { phone: reservation.phone_number, email: reservation.email });
+        tellResult(t, 'approved', response, { phone: reservation.phone_number, email: reservation.email });
       } catch (error) {
         showFailure(error);
       }
@@ -300,12 +326,18 @@ export const AllReservationsView = defineComponent({
     }
 
     watch(filters, queueReload, { deep: true });
+    // One day is shown whole, also what is over or cancelled
+    watch(() => !!filters.date, (picked) => { when.value = picked ? 'all' : 'upcoming'; });
     watch(() => store.isSuperuser, () => loadReservations(1)); // signed in here, e.g. after a link from an e-mail
     onMounted(() => {
       cardsQuery.addEventListener('change', onWidthChange);
+      phoneQuery.addEventListener('change', onWidthChange);
       loadReservations(1);
     });
-    onBeforeUnmount(() => cardsQuery.removeEventListener('change', onWidthChange));
+    onBeforeUnmount(() => {
+      cardsQuery.removeEventListener('change', onWidthChange);
+      phoneQuery.removeEventListener('change', onWidthChange);
+    });
 
     return {
       store,
@@ -313,10 +345,17 @@ export const AllReservationsView = defineComponent({
       reservations,
       pagination,
       filters,
-      sortBy,
-      order,
-      locale,
+      when,
+      setWhen,
+      waiting,
+      showWaiting,
+      opened,
+      toggle,
+      shortDay,
+      hours,
+      noteLength,
       asCards,
+      onPhone,
       filtersOpen,
       resultsTop,
       isFiltered,
@@ -331,6 +370,7 @@ export const AllReservationsView = defineComponent({
       weekday,
       phoneHref,
       isCancelledRes,
+      describe,
       loadReservations,
       promptDeactivate,
       promptApprove,
@@ -346,7 +386,7 @@ export const AllReservationsView = defineComponent({
   },
   template: `
     <section class="page-section container-shell page-section-wide reservations-page">
-      <div class="section-header">
+      <div class="section-header admin-header">
         <span class="section-kicker">Admin</span>
         <h1>{{ t('admin.reservationsTitle') }}</h1>
       </div>
@@ -359,28 +399,45 @@ export const AllReservationsView = defineComponent({
 
       <template v-else>
 
+        <!-- What waits for approval, the last one first: the e-mail about a new reservation leads here -->
+        <div v-if="waiting.count && !isFiltered" class="glass-panel res-waiting">
+          <div class="res-waiting-head">
+            <h2>{{ t('admin.waitingTitle') }} <span class="res-filter-count">{{ waiting.count }}</span></h2>
+            <button v-if="waiting.count > waiting.latest.length" type="button" class="booking-link" @click="showWaiting">{{ t('admin.showAll') }}</button>
+          </div>
+          <ul>
+            <li v-for="r in waiting.latest" :key="r.id">
+              <router-link :to="'/sprava/rezervacie/' + r.id" :title="t('admin.openDetail')">
+                <strong>{{ r.name_surname }}</strong>
+                <span>{{ shortDay(r) }} {{ hours(r) }} · {{ r.worker }}</span>
+              </router-link>
+              <button type="button" class="btn btn-primary-strong" :aria-label="t('admin.approve') + ': ' + describe(r)" @click="promptApprove(r)">{{ t('admin.approve') }}</button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="res-when" role="group" :aria-label="t('admin.date')">
+          <button v-for="[key, label] in [['upcoming', 'admin.upcoming'], ['past', 'admin.past'], ['all', 'admin.all']]" :key="key" type="button" :aria-pressed="when === key" @click="setWhen(key)">{{ t(label) }}</button>
+        </div>
+
         <!-- Search on phones and tablets -->
         <div v-if="asCards" class="glass-panel res-search">
-          <div class="res-search-main">
-            <label class="field">
-              <span>{{ t('admin.name') }}</span>
-              <input v-model.trim="filters.name_surname" type="search" autocomplete="off" enterkeyhint="search" />
-            </label>
-            <div class="field res-date-field">
-              <label for="res-date">{{ t('admin.date') }}</label>
-              <input id="res-date" v-model.trim="filters.date" type="text" autocomplete="off" placeholder="DD.MM.YYYY" />
-              <span class="res-date-pick">
-                <i class="fa-solid fa-calendar-days" aria-hidden="true"></i>
-                <input type="date" :value="pickedDate" :aria-label="t('admin.pickDate')" @input="pickDate" @click="openDatePicker" />
-              </span>
-            </div>
-          </div>
-          <div class="res-search-quick">
-            <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('today') }" @click="setQuickDate('today')">{{ t('admin.today') }}</button>
-            <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('tomorrow') }" @click="setQuickDate('tomorrow')">{{ t('admin.tomorrow') }}</button>
+          <div class="res-search-row">
+            <input v-model.trim="filters.name_surname" class="res-search-name" type="search" autocomplete="off" enterkeyhint="search" :placeholder="t('admin.searchName')" :aria-label="t('admin.searchName')" />
             <button type="button" class="btn btn-secondary-soft" :aria-expanded="filtersOpen" aria-controls="res-more-filters" @click="filtersOpen = !filtersOpen">
               <i class="fa-solid fa-sliders" aria-hidden="true"></i> {{ t('admin.filters') }}<span v-if="hiddenFilters" class="res-filter-count">{{ hiddenFilters }}</span>
             </button>
+            <template v-if="!onPhone || filtersOpen">
+              <div class="res-date-field">
+                <input v-model.trim="filters.date" type="text" autocomplete="off" placeholder="DD.MM.YYYY" :aria-label="t('admin.date')" />
+                <span class="res-date-pick">
+                  <i class="fa-solid fa-calendar-days" aria-hidden="true"></i>
+                  <input type="date" :value="pickedDate" :aria-label="t('admin.pickDate')" @input="pickDate" @click="openDatePicker" />
+                </span>
+              </div>
+              <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('today') }" @click="setQuickDate('today')">{{ t('admin.today') }}</button>
+              <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('tomorrow') }" @click="setQuickDate('tomorrow')">{{ t('admin.tomorrow') }}</button>
+            </template>
             <button v-if="isFiltered" type="button" class="btn btn-ghost" @click="clearFilters">
               <i class="fa-solid fa-xmark" aria-hidden="true"></i> {{ t('admin.clearFilters') }}
             </button>
@@ -409,12 +466,6 @@ export const AllReservationsView = defineComponent({
             <label class="field"><span>{{ t('admin.service') }}</span><input v-model.trim="filters.type" type="text" autocomplete="off" /></label>
             <label class="field"><span>{{ t('admin.phone') }}</span><input v-model.trim="filters.phone_number" type="tel" autocomplete="off" /></label>
             <label class="field"><span>{{ t('admin.email') }}</span><input v-model.trim="filters.email" type="text" inputmode="email" autocomplete="off" /></label>
-            <label class="field">
-              <span>{{ t('admin.perPage') }}</span>
-              <select :value="pagination.files_per_page" @change="saveFilesPerPage($event.target.value)">
-                <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option>
-              </select>
-            </label>
           </div>
         </div>
 
@@ -445,96 +496,114 @@ export const AllReservationsView = defineComponent({
 
         <!-- Cards on phones and tablets -->
         <div v-if="asCards" ref="resultsTop" class="res-cards" :aria-busy="loading">
-          <p v-if="!reservations.length" class="glass-panel res-table-empty">{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
-          <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-pending': resStatusClass(r) === 'status-pending', 'is-cancelled': isCancelledRes(r) }">
+          <div v-if="!reservations.length" class="glass-panel res-table-empty">
+            <p>{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
+            <button v-if="!loading && isFiltered && when !== 'all'" type="button" class="btn btn-secondary-soft" @click="setWhen('all')">{{ t('admin.searchAll') }}</button>
+          </div>
+          <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-phone': onPhone, 'is-pending': resStatusClass(r) === 'status-pending', 'is-cancelled': isCancelledRes(r) }">
             <div class="res-card-head">
-              <p class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ r.date }}</strong> <span>{{ r.slot.replace('-', ' – ') }}</span></p>
+              <p v-if="onPhone" class="res-card-when"><strong><span class="res-card-weekday">{{ shortDay(r) }}</span> {{ hours(r) }}</strong></p>
+              <p v-else class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ r.date }}</strong> <span>{{ hours(r) }}</span></p>
               <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
             </div>
             <div>
-              <h2 class="res-card-name">{{ r.name_surname }}</h2>
+              <h2 class="res-card-name"><router-link :to="'/sprava/rezervacie/' + r.id" :title="t('admin.editReservation')">{{ r.name_surname }}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></router-link></h2>
               <p class="res-card-service"><span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>{{ r.worker }} · {{ r.massage_name || '-' }}</p>
+              <p v-if="onPhone && !opened.has(r.id) && noteLength(r)" class="res-card-hint"><i class="fa-regular fa-comment" aria-hidden="true"></i> {{ [r.special_request, r.personal_note, r.cancellation_reason].filter(Boolean).join(' · ') }}</p>
             </div>
-            <div v-if="r.phone_number || r.email" class="res-card-links">
+            <div v-if="onPhone && r.status === 'Čaká sa schválenie'" class="res-card-decide">
+              <button type="button" class="btn btn-primary-strong" @click="promptApprove(r)"><i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}</button>
+              <button type="button" class="btn btn-secondary-soft" @click="promptDeactivate(r)">{{ t('admin.cancelShort') }}</button>
+            </div>
+            <div v-if="onPhone" class="res-card-quick">
               <a v-if="r.phone_number" :href="phoneHref(r.phone_number)"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>{{ r.phone_number }}</span></a>
-              <a v-if="r.email" :href="'mailto:' + r.email"><i class="fa-solid fa-envelope" aria-hidden="true"></i><span>{{ r.email }}</span></a>
+              <button type="button" :aria-expanded="opened.has(r.id)" :aria-label="t(opened.has(r.id) ? 'admin.less' : 'admin.more') + ': ' + r.name_surname" @click="toggle(r.id)">{{ t(opened.has(r.id) ? 'admin.less' : 'admin.more') }} <i class="fa-solid" :class="opened.has(r.id) ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true"></i></button>
             </div>
-            <div v-if="r.special_request || r.personal_note || r.cancellation_reason" class="res-card-notes">
-              <div v-if="r.special_request" class="td-note"><span class="meta-label">{{ t('admin.client') }}</span> {{ r.special_request }}</div>
-              <div v-if="r.personal_note" class="td-note td-note--admin"><span class="meta-label">Admin</span> {{ r.personal_note }}</div>
-              <div v-if="r.cancellation_reason" class="td-note td-note--cancel"><span class="meta-label">{{ t('admin.cancellation') }}</span> {{ r.cancellation_reason }}</div>
-            </div>
-            <div class="res-card-bottom">
-              <button v-if="r.status === 'Čaká sa schválenie'" type="button" class="btn btn-primary-strong wide-button" @click="promptApprove(r)">
-                <i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}
-              </button>
-              <div class="res-card-actions">
-                <button v-if="!isCancelledRes(r)" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
-                <button type="button" @click="promptNote(r)"><i class="fa-solid fa-pen" aria-hidden="true"></i>{{ t('admin.addNote') }}</button>
-                <button v-if="canResend(r)" type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
+            <template v-if="!onPhone || opened.has(r.id)">
+              <div v-if="(r.phone_number && !onPhone) || r.email" class="res-card-links">
+                <a v-if="r.phone_number && !onPhone" :href="phoneHref(r.phone_number)"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>{{ r.phone_number }}</span></a>
+                <a v-if="r.email" :href="'mailto:' + r.email"><i class="fa-solid fa-envelope" aria-hidden="true"></i><span>{{ r.email }}</span></a>
               </div>
-              <div class="res-card-foot">
-                <span class="res-created-label">{{ t('profile.created') }} {{ r.created_at.slice(0, 16) }}</span>
-                <button type="button" class="res-card-delete" @click="promptDelete(r)"><i class="fa-solid fa-trash" aria-hidden="true"></i>{{ t('common.delete') }}</button>
+              <div v-if="noteLength(r)" class="res-card-notes">
+                <div v-if="r.special_request" class="td-note"><span class="meta-label">{{ t('admin.client') }}</span> {{ r.special_request }}</div>
+                <div v-if="r.personal_note" class="td-note td-note--admin"><span class="meta-label">Admin</span> {{ r.personal_note }}</div>
+                <div v-if="r.cancellation_reason" class="td-note td-note--cancel"><span class="meta-label">{{ t('admin.cancellation') }}</span> {{ r.cancellation_reason }}</div>
               </div>
-            </div>
+              <div class="res-card-bottom">
+                <button v-if="!onPhone && r.status === 'Čaká sa schválenie'" type="button" class="btn btn-primary-strong wide-button" @click="promptApprove(r)">
+                  <i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}
+                </button>
+                <div class="res-card-actions">
+                  <button v-if="!isCancelledRes(r) && !(onPhone && r.status === 'Čaká sa schválenie')" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
+                  <button type="button" @click="promptNote(r)"><i class="fa-solid fa-pen" aria-hidden="true"></i>{{ t('admin.addNote') }}</button>
+                  <button v-if="canResend(r)" type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
+                </div>
+                <div class="res-card-foot">
+                  <span class="res-created-label">{{ t('profile.created') }} {{ r.created_at.slice(0, 16) }}</span>
+                  <button type="button" class="res-card-delete" @click="promptDelete(r)"><i class="fa-solid fa-trash" aria-hidden="true"></i>{{ t('common.delete') }}</button>
+                </div>
+              </div>
+            </template>
           </article>
         </div>
 
         <!-- Table -->
         <div v-else class="glass-panel res-table-wrap">
-          <table class="res-table">
+          <table class="res-table" :aria-busy="loading">
             <thead>
               <tr>
                 <th class="col-date">{{ t('admin.date') }}<br><input v-model.trim="filters.date" class="th-filter" placeholder="DD.MM.YYYY" /></th>
                 <th class="col-time">{{ t('admin.time') }}<br><input v-model.trim="filters.slot" class="th-filter" placeholder="HH:MM" /></th>
                 <th class="col-worker">{{ t('admin.worker') }}<br><input v-model.trim="filters.worker" class="th-filter" placeholder="Roman / Evka" /></th>
-                <th class="col-name">{{ t('admin.name') }}<br><input v-model.trim="filters.name_surname" class="th-filter" placeholder="Meno" /></th>
+                <th class="col-name">{{ t('admin.name') }}<br><input v-model.trim="filters.name_surname" class="th-filter" :placeholder="t('admin.name')" /></th>
                 <th class="col-service">{{ t('admin.service') }}<br><input v-model.trim="filters.type" class="th-filter" :placeholder="t('admin.service')" /></th>
                 <th class="col-contact">{{ t('admin.contact') }}<br><input v-model.trim="filters.phone_number" class="th-filter" :placeholder="t('admin.phonePlaceholder')" /></th>
                 <th class="col-status">{{ t('admin.status') }}<br><input v-model.trim="filters.status" class="th-filter" :placeholder="t('admin.status')" /></th>
-                <th class="hide-tablet">{{ t('admin.notes') }}</th>
+                <th>{{ t('admin.notes') }}</th>
                 <th class="col-actions">{{ t('admin.actions') }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="loading">
-                <td colspan="9" class="res-table-empty">{{ t('common.loading') }}</td>
-              </tr>
-              <tr v-else-if="!reservations.length">
-                <td colspan="9" class="res-table-empty">{{ t('admin.noReservations') }}</td>
+              <tr v-if="!reservations.length">
+                <td colspan="9" class="res-table-empty">
+                  <p>{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
+                  <button v-if="!loading && isFiltered && when !== 'all'" type="button" class="btn btn-secondary-soft" @click="setWhen('all')">{{ t('admin.searchAll') }}</button>
+                </td>
               </tr>
               <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': isCancelledRes(r), 'row-pending': resStatusClass(r) === 'status-pending' }">
                 <td class="td-date"><strong>{{ r.date }}</strong></td>
-                <td class="td-time">{{ r.slot }}</td>
+                <td class="td-time">{{ hours(r) }}</td>
                 <td>
                   <span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>
                   {{ r.worker }}
                 </td>
                 <td>
-                  <div>{{ r.name_surname }}</div>
-                  <div class="td-sub">{{ r.created_at }}</div>
+                  <router-link class="td-name" :to="'/sprava/rezervacie/' + r.id" :title="t('admin.editReservation')">{{ r.name_surname }}</router-link>
+                  <div class="td-sub" :title="t('profile.created')">{{ r.created_at.slice(0, 16) }}</div>
                 </td>
                 <td>{{ r.massage_name || '-' }}</td>
                 <td>
-                  <div v-if="r.phone_number"><i class="fa-solid fa-phone td-icon"></i>{{ r.phone_number }}</div>
-                  <div v-if="r.email"><i class="fa-solid fa-envelope td-icon"></i>{{ r.email }}</div>
+                  <div v-if="r.phone_number" class="td-contact"><i class="fa-solid fa-phone td-icon"></i>{{ r.phone_number }}</div>
+                  <div v-if="r.email" class="td-contact"><i class="fa-solid fa-envelope td-icon"></i><span>{{ r.email }}</span></div>
                   <span v-if="!r.phone_number && !r.email">-</span>
                 </td>
                 <td>
                   <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
                 </td>
-                <td class="td-notes hide-tablet">
-                  <div v-if="r.special_request" class="td-note"><span class="meta-label">{{ t('admin.client') }}</span> {{ r.special_request }}</div>
-                  <div v-if="r.personal_note" class="td-note td-note--admin"><span class="meta-label">Admin</span> {{ r.personal_note }}</div>
-                  <div v-if="r.cancellation_reason" class="td-note td-note--cancel"><span class="meta-label">{{ t('admin.cancellation') }}</span> {{ r.cancellation_reason }}</div>
-                  <span v-if="!r.special_request && !r.personal_note && !r.cancellation_reason" class="td-muted">–</span>
+                <td class="td-notes">
+                  <component v-if="noteLength(r)" :is="noteLength(r) > 60 ? 'button' : 'div'" class="td-notes-text" :class="{ 'is-open': opened.has(r.id) }" :type="noteLength(r) > 60 ? 'button' : null"
+                             :aria-expanded="noteLength(r) > 60 ? opened.has(r.id) : null" :title="noteLength(r) > 60 && !opened.has(r.id) ? t('admin.wholeNote') : null" @click="noteLength(r) > 60 && toggle(r.id)">
+                    <span v-if="r.special_request" class="td-note"><b>{{ t('admin.client') }}:</b> {{ r.special_request }} </span>
+                    <span v-if="r.personal_note" class="td-note td-note--admin"><b>Admin:</b> {{ r.personal_note }} </span>
+                    <span v-if="r.cancellation_reason" class="td-note td-note--cancel"><b>{{ t('admin.cancellation') }}:</b> {{ r.cancellation_reason }}</span>
+                  </component>
+                  <span v-else class="td-muted">–</span>
                 </td>
                 <td class="td-actions">
                   <button v-if="r.status === 'Čaká sa schválenie'" class="btn-icon btn-icon--ok" :title="t('admin.approve')" @click="promptApprove(r)">
                     <i class="fa-solid fa-check"></i>
                   </button>
-                  <button v-if="r.active" class="btn-icon btn-icon--warn" :title="t('admin.deactivate')" @click="promptDeactivate(r)">
+                  <button v-if="!isCancelledRes(r)" class="btn-icon btn-icon--warn" :title="t('admin.cancelShort')" @click="promptDeactivate(r)">
                     <i class="fa-solid fa-ban"></i>
                   </button>
                   <button class="btn-icon btn-icon--note" :title="t('admin.addNoteFull')" @click="promptNote(r)">

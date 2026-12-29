@@ -1,13 +1,39 @@
-const { defineComponent, ref, computed, onMounted } = Vue;
+const { defineComponent, ref, computed, onMounted, onBeforeUnmount } = Vue;
 
-import { api, ui, toast, toastApproved, toastError, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
+import { api, ui, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
 import { escapeHtml } from '../../utils/formatters.js';
 
+const DashStats = defineComponent({
+  name: 'DashStats',
+  props: { data: { type: Object, required: true } },
+  setup: () => ({ plural }),
+  template: `
+    <div class="adm-stats">
+      <router-link to="/sprava/rezervacie?status=pending" class="adm-stat">
+        <span class="adm-stat-icon is-amber"><i class="fa-solid fa-hourglass-half"></i></span>
+        <div><strong>{{ data.pending_count }}</strong><span>čaká na schválenie</span></div>
+      </router-link>
+      <div class="adm-stat">
+        <span class="adm-stat-icon"><i class="fa-solid fa-calendar-day"></i></span>
+        <div><strong>{{ data.today.length }}</strong><span>{{ plural(data.today.length, 'masáž', 'masáže', 'masáží') }} dnes</span></div>
+      </div>
+      <div class="adm-stat">
+        <span class="adm-stat-icon is-blue"><i class="fa-solid fa-calendar-week"></i></span>
+        <div><strong>{{ data.stats.next7 }}</strong><span>najbližších 7 dní</span></div>
+      </div>
+      <router-link to="/sprava/kalendar" class="adm-stat">
+        <span class="adm-stat-icon"><i class="fa-solid fa-calendar-check"></i></span>
+        <div><strong>{{ data.tomorrow.length }}</strong><span>{{ plural(data.tomorrow.length, 'masáž', 'masáže', 'masáží') }} zajtra</span></div>
+      </router-link>
+    </div>
+  `,
+});
+
 export const DashboardView = defineComponent({
   name: 'DashboardView',
-  components: { ...adminComponents },
+  components: { ...adminComponents, DashStats },
   setup() {
     const router = VueRouter.useRouter();
     const loading = ref(true);
@@ -43,18 +69,17 @@ export const DashboardView = defineComponent({
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}${r.email ? '<br><small>Klientovi príde potvrdzovací e-mail.</small>' : ''}`, confirm: 'Schváliť' }))) return;
       try {
         toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
-        load();
-      } catch (error) { toastError(error); }
+      } catch (error) { toastRefused(error); }
+      load(); // also after a refusal: somebody else was faster
     }
 
     async function reject(r) {
-      const note = await promptDialog({ title: 'Zamietnuť / zrušiť rezerváciu?', label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)', confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254 });
+      const note = await promptDialog({ title: 'Zrušiť rezerváciu?', text: `${r.name_surname}, ${relativeDay(r.date)} ${r.time_from}–${r.time_to}`, label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)', confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254 });
       if (note === null) return;
       try {
-        await api.del('/deactivate_reservation_by_admin/', { id: r.id, note });
-        toast('Rezervácia bola zrušená.');
-        load();
+        toastEmailed('Rezervácia bola zrušená.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
       } catch (error) { toastError(error); }
+      load();
     }
 
     function open(r) {
@@ -66,12 +91,21 @@ export const DashboardView = defineComponent({
       return `${MONTHS[m - 1].slice(0, 3)} ${String(y).slice(2)}`;
     }
 
-    onMounted(load);
+    // On a phone the numbers come after what has to be done
+    const phoneQuery = window.matchMedia('(max-width: 680px)');
+    const onPhone = ref(phoneQuery.matches);
+    const onWidthChange = () => { onPhone.value = phoneQuery.matches; };
 
-    return { loading, data, greeting, store, workerColors, trendMax, approve, reject, open, monthLabel, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, STATUS_META, todayISO };
+    onMounted(() => {
+      phoneQuery.addEventListener('change', onWidthChange);
+      load();
+    });
+    onBeforeUnmount(() => phoneQuery.removeEventListener('change', onWidthChange));
+
+    return { onPhone, loading, data, greeting, store, workerColors, trendMax, approve, reject, open, monthLabel, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, STATUS_META, todayISO };
   },
   template: `
-    <div>
+    <div class="adm-dash">
       <a-page-head :title="greeting + (store.user.name ? ', ' + store.user.name : '') + '!'" :subtitle="'Prehľad prevádzky – ' + relativeDay(todayISO()).toLowerCase() + ', ' + fmtDate(todayISO())">
         <router-link class="adm-btn is-soft" to="/sprava/kalendar"><i class="fa-solid fa-calendar-days"></i> Kalendár</router-link>
         <router-link class="adm-btn is-primary" to="/sprava/rezervacie/nova"><i class="fa-solid fa-plus"></i> Nová rezervácia</router-link>
@@ -79,38 +113,23 @@ export const DashboardView = defineComponent({
 
       <div v-if="loading" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Načítavam…</div>
       <template v-else-if="data">
-        <div class="adm-stats">
-          <router-link to="/sprava/rezervacie?status=pending" class="adm-stat">
-            <span class="adm-stat-icon is-amber"><i class="fa-solid fa-hourglass-half"></i></span>
-            <div><strong>{{ data.pending_count }}</strong><span>čaká na schválenie</span></div>
-          </router-link>
-          <div class="adm-stat">
-            <span class="adm-stat-icon"><i class="fa-solid fa-calendar-day"></i></span>
-            <div><strong>{{ data.today.length }}</strong><span>{{ plural(data.today.length, 'masáž', 'masáže', 'masáží') }} dnes</span></div>
-          </div>
-          <div class="adm-stat">
-            <span class="adm-stat-icon is-blue"><i class="fa-solid fa-calendar-week"></i></span>
-            <div><strong>{{ data.stats.next7 }}</strong><span>najbližších 7 dní</span></div>
-          </div>
-          <router-link to="/sprava/kalendar" class="adm-stat">
-            <span class="adm-stat-icon"><i class="fa-solid fa-calendar-check"></i></span>
-            <div><strong>{{ data.tomorrow.length }}</strong><span>{{ plural(data.tomorrow.length, 'masáž', 'masáže', 'masáží') }} zajtra</span></div>
-          </router-link>
-        </div>
+        <dash-stats v-if="!onPhone" :data="data" />
 
         <div class="adm-cols">
           <div>
-            <a-card v-if="data.pending.length" title="Čaká na schválenie" icon="fa-hourglass-half" description="Nové rezervácie od klientov. Termín je pre ostatných zablokovaný, kým ho neschválite alebo nezrušíte.">
+            <a-card v-if="data.pending.length" title="Čaká na schválenie" icon="fa-hourglass-half" :description="onPhone ? '' : 'Nové rezervácie od klientov. Termín je pre ostatných zablokovaný, kým ho neschválite alebo nezrušíte.'">
               <div class="adm-rows">
-                <div v-for="r in data.pending" :key="r.id" class="adm-row">
-                  <div class="adm-row-time">{{ r.time_from }}<small>{{ relativeDay(r.date) }}</small></div>
+                <div v-for="r in data.pending" :key="r.id" class="adm-row is-waiting">
+                  <div v-if="onPhone" class="adm-row-time">{{ relativeDay(r.date) }}, {{ r.time_from }} – {{ r.time_to }}</div>
+                  <div v-else class="adm-row-time">{{ r.time_from }}<small>{{ relativeDay(r.date) }}</small></div>
                   <div class="adm-row-main" style="cursor:pointer" @click="open(r)">
                     <strong>{{ r.name_surname }}</strong>
                     <span><span class="adm-dot" :style="{ background: workerColors[r.worker] }"></span> {{ r.worker }} · {{ r.massage_name || 'Masáž' }}<template v-if="r.special_request"> · „{{ r.special_request }}“</template></span>
                   </div>
                   <div class="adm-row-actions">
-                    <button class="adm-btn is-success is-sm" @click="approve(r)"><i class="fa-solid fa-check"></i><span class="hide-sm"> Schváliť</span></button>
-                    <button class="adm-icon-btn is-danger" title="Zamietnuť" @click="reject(r)"><i class="fa-solid fa-xmark"></i></button>
+                    <button class="adm-btn is-success is-sm" @click="approve(r)"><i class="fa-solid fa-check"></i> Schváliť</button>
+                    <button v-if="onPhone" class="adm-btn is-soft is-sm" @click="reject(r)">Zrušiť</button>
+                    <button v-else class="adm-icon-btn is-danger" title="Zrušiť" :aria-label="'Zrušiť: ' + r.name_surname" @click="reject(r)"><i class="fa-solid fa-xmark"></i></button>
                   </div>
                 </div>
               </div>
@@ -131,6 +150,7 @@ export const DashboardView = defineComponent({
                 </div>
               </div>
             </a-card>
+            <dash-stats v-if="onPhone" :data="data" />
           </div>
 
           <div>

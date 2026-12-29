@@ -1,7 +1,7 @@
 const { defineComponent, ref, reactive, computed, watch, nextTick, onMounted } = Vue;
 
 import {
-  api, ui, toast, toastApproved, toastError, confirmDialog, promptDialog, errorMessage,
+  api, ui, toast, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, errorMessage,
   fmtDate, fmtDateTime, relativeDay, weekday, todayISO, addDaysISO, plural, formatPrice, minutesLabel, STATUS_META,
 } from '../ui.js';
 import { adminComponents } from '../components.js';
@@ -84,7 +84,7 @@ const ReservationDetail = defineComponent({
         reservation.value = data.reservation;
         editing.value = false;
         conflicts.value = [];
-        toast(data.mail_sent ? 'Zmeny uložené, klientovi bol odoslaný e-mail so zmenou.' : 'Zmeny boli uložené.');
+        toastEmailed('Zmeny boli uložené.', data, data.reservation.phone_number);
         emit('changed');
       } catch (error) {
         if (error.status === 409) {
@@ -101,9 +101,9 @@ const ReservationDetail = defineComponent({
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' }))) return;
       try {
         toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
-        await load();
-        emit('changed');
-      } catch (error) { toastError(error); }
+      } catch (error) { toastRefused(error); }
+      await load(); // also after a refusal: somebody else was faster
+      emit('changed');
     }
 
     async function cancel() {
@@ -115,8 +115,7 @@ const ReservationDetail = defineComponent({
       });
       if (note === null) return;
       try {
-        await api.del('/deactivate_reservation_by_admin/', { id: r.id, note });
-        toast('Rezervácia bola zrušená, termín je opäť voľný.');
+        toastEmailed('Rezervácia bola zrušená, termín je opäť voľný.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
         await load();
         emit('changed');
       } catch (error) { toastError(error); }
@@ -606,14 +605,19 @@ export const ReservationsView = defineComponent({
     }
 
     function openDetail(r) { router.push(`/sprava/rezervacie/${r.id}`); }
-    function closeModal() { router.push({ path: '/sprava/rezervacie', query: route.query }); }
+    /** Back where the reservation was opened: the dashboard, a calendar or /all_reservations/. */
+    function closeModal() {
+      const from = window.history.state?.back;
+      if (from && !from.startsWith('/sprava/rezervacie')) router.back();
+      else router.push({ path: '/sprava/rezervacie', query: route.query });
+    }
 
     async function approve(r) {
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`, confirm: 'Schváliť' }))) return;
       try {
         toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
-        load(meta.page);
-      } catch (error) { toastError(error); }
+      } catch (error) { toastRefused(error); }
+      load(meta.page);
     }
 
     watch(filters, () => {

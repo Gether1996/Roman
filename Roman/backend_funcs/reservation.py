@@ -920,19 +920,30 @@ def deactivate_reservation(request):
             return JsonResponse({'status': 'error', 'message': _('Rezervácia sa nenašla.')})
     return JsonResponse({'status': 'error', 'message': _('Zlý request')})
 
+def approve_waiting(reservation):
+    """The only way to approve: in one step and only while it still waits -> True when it was this call that approved it.
+
+    A double click or an old list cannot send a second confirmation and a cancellation made meanwhile is never overwritten.
+    """
+    done = Reservation.objects.filter(id=reservation.id, active=False).exclude(status__in=CANCELLED_STATUSES).update(active=True, status='Schválená')
+    reservation.refresh_from_db()
+    return bool(done)
+
 def approve_reservation(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'}, status=403)
     if request.method == 'POST':
         json_data = json.loads(request.body)
+        already_cancelled = lambda: JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Rezervácia bola medzitým zrušená.', 'message_en': 'The reservation has been cancelled in the meantime.'}, status=409)
         try:
             reservation = Reservation.objects.get(id=json_data.get('id'))
             if reservation.status in CANCELLED_STATUSES:  # e.g. cancelled by the client meanwhile, the time may be taken again
-                return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Rezervácia bola medzitým zrušená.', 'message_en': 'The reservation has been cancelled in the meantime.'}, status=409)
+                return already_cancelled()
             before = reservation_snapshot(reservation)
-            reservation.active = True
-            reservation.status = 'Schválená'
-            reservation.save()
+            if not approve_waiting(reservation):
+                if reservation.status in CANCELLED_STATUSES:  # cancelled between the two queries
+                    return already_cancelled()
+                return JsonResponse({'status': 'error', 'error_code': 'ALREADY_APPROVED', 'message_sk': 'Rezervácia je už schválená. Potvrdenie sa klientovi neposlalo znova.', 'message_en': 'The reservation is already approved. The confirmation was not sent to the client again.'}, status=409)
             log_change(request, 'approve', 'reservation', 'Schválená rezervácia: ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
@@ -991,8 +1002,7 @@ def deactivate_reservation_by_admin(request):
             log_change(request, 'cancel', 'reservation', 'Zrušená rezervácia (admin): ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
-            send_reservation_email('cancelled', reservation)
-            return JsonResponse({'status': 'success'})
+            return JsonResponse({'status': 'success', 'client_email': email_client('cancelled', reservation)})
         except Reservation.DoesNotExist:
             return JsonResponse({'status': 'error'})
     return JsonResponse({'status': 'error', 'message': _('Zlý request')})

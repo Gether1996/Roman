@@ -180,8 +180,8 @@ def send_reservation_email(kind, reservation, previous=None):
         return False
 
 
-def email_client(kind, reservation):
+def email_client(kind, reservation, **details):
     """The same for the one who has to know how it ended: 'sent', 'failed', or 'none' when there is no address."""
     if not reservation.email:
         return 'none'
-    return 'sent' if send_reservation_email(kind, reservation) else 'failed'
+    return 'sent' if send_reservation_email(kind, reservation, **details) else 'failed'
