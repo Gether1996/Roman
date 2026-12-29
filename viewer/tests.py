@@ -197,6 +197,73 @@ class ApproveLinkTests(BaseTest):
         self.assertTrue(r.active)
 
 
+class ClientCancelTests(BaseTest):
+    """What the profile offers: the client frees the time of an own reservation, also of a waiting one."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = CustomUser.objects.create(email='jan@test.sk', username='jan@test.sk')
+        self.stranger = CustomUser.objects.create(email='cudzi@test.sk', username='cudzi@test.sk')
+        self.client.force_login(self.owner)
+        self.assertEqual(self.post('/create_reservation/', self.booking()).status_code, 200)
+        self.reservation = Reservation.objects.get()
+        mail.outbox.clear()
+
+    def cancel(self, client=None):
+        return (client or self.client).delete('/deactivate_reservation/', json.dumps(
+            {'reservation_id': self.reservation.id, 'reason': 'Ochorel som'}), content_type='application/json')
+
+    def ten_is_free(self):
+        data = {'worker': 'Roman', 'selectedDate': self.booking()['selectedDate']}
+        return '10:00' in self.post('/check_available_slots/', data, client=Client()).json()['available_slots']
+
+    def test_waiting_reservation_is_cancelled_and_the_time_is_free(self):
+        self.assertEqual(self.reservation.status, 'Čaká sa schválenie')
+        self.assertFalse(self.ten_is_free())
+        self.assertEqual(self.cancel().json()['status'], 'success')
+        self.reservation.refresh_from_db()
+        self.assertEqual((self.reservation.active, self.reservation.status, self.reservation.cancellation_reason),
+                         (False, 'Zrušená zákazníkom', 'Ochorel som'))
+        self.assertTrue(self.ten_is_free())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self.post('/create_reservation/', self.booking(email='iny@test.sk'), client=Client()).status_code, 200)
+
+    def test_foreign_reservation_is_refused(self):
+        client = Client()
+        self.assertEqual(self.cancel(client).status_code, 401)
+        client.force_login(self.stranger)
+        self.assertEqual(self.cancel(client).status_code, 403)
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, 'Čaká sa schválenie')
+        self.assertFalse(self.ten_is_free())
+        self.assertEqual(mail.outbox, [])
+
+    def test_past_and_cancelled_reservations_stay_as_they_are(self):
+        start = datetime.now() - timedelta(hours=3)
+        for changes, code, error in (
+            ({'datetime_from': start, 'datetime_to': start + timedelta(hours=1)}, 400, 'RESERVATION_PAST'),
+            ({'status': 'Zrušená Masérom'}, 409, 'ALREADY_CANCELLED'),
+            ({'status': 'Zrušená zákazníkom'}, 409, 'ALREADY_CANCELLED'),
+        ):
+            Reservation.objects.update(**changes)
+            before = Reservation.objects.values().get()
+            response = self.cancel()
+            self.assertEqual((response.status_code, response.json()['error_code']), (code, error))
+            self.assertEqual(Reservation.objects.values().get(), before)
+        self.assertEqual(mail.outbox, [])
+
+    def test_reservation_cancelled_meanwhile_is_not_approved(self):
+        self.cancel()
+        mail.outbox.clear()
+        admin = Client()
+        admin.force_login(self.admin)
+        response = self.post('/approve_reservation/', {'id': self.reservation.id}, client=admin)
+        self.assertEqual((response.status_code, response.json()['error_code']), (409, 'ALREADY_CANCELLED'))
+        self.reservation.refresh_from_db()
+        self.assertEqual((self.reservation.active, self.reservation.status), (False, 'Zrušená zákazníkom'))
+        self.assertEqual(mail.outbox, [])
+
+
 class AdminReservationTests(BaseTest):
     def setUp(self):
         super().setUp()

@@ -1207,6 +1207,25 @@ a[x-apple-data-detectors] {
   gap: 0.75rem;
 }
 
+.calendar-shell-admin .fc .fc-toolbar-chunk,
+.calendar-shell-admin .fc .fc-button-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Separate buttons, joined ones would hide their round ends */
+.calendar-shell-admin .fc .fc-toolbar-chunk .fc-button {
+  flex: none;
+  margin: 0;
+}
+
+.calendar-shell-admin .fc .fc-button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
 .calendar-shell-admin .fc-timegrid-slot {
   height: 2.8rem;
 }
@@ -1298,8 +1317,7 @@ a[x-apple-data-detectors] {
 }
 
 .calendar-shell .fc-timegrid-now-indicator-arrow {
-  border-top-color: var(--brand) !important;
-  border-bottom-color: var(--brand) !important;
+  border-color: transparent transparent transparent var(--brand) !important;
 }
 
 /* Events */
@@ -1509,8 +1527,8 @@ a[x-apple-data-detectors] {
 }
 
 .res-status-badge.status-pending {
-  background: rgba(184, 130, 59, 0.1);
-  color: #b8823b;
+  background: rgba(217, 119, 6, 0.16);
+  color: #8a4b06;
 }
 
 .res-status-badge.status-cancelled {
@@ -1642,8 +1660,29 @@ a[x-apple-data-detectors] {
   opacity: 0.6;
 }
 
+.res-table tbody tr.row-pending {
+  background: rgba(217, 119, 6, 0.07);
+  box-shadow: inset 4px 0 #d97706;
+}
+
+.res-table tbody tr.row-pending:hover {
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.res-table .meta-label {
+  overflow-wrap: normal;
+}
+
+/* The longest status takes two lines instead of running into the notes */
+.res-table .res-status-badge {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+
 .res-table td {
   padding: 0.8rem 1rem;
+  overflow-wrap: anywhere;
   vertical-align: middle;
   color: var(--text);
 }
@@ -1782,6 +1821,68 @@ a[x-apple-data-detectors] {
   padding: 2.5rem 1rem;
   color: var(--muted);
 }
+
+/* ───── Admin reservations as cards (phones and tablets) ───── */
+.res-search { display: grid; gap: .9rem; margin-bottom: 1.25rem; padding: 1.1rem; border-radius: var(--radius-lg); }
+.res-search .field { gap: .35rem; margin: 0; min-width: 0; }
+.res-search .field input, .res-search .field select { min-width: 0; min-height: 3rem; padding-block: .6rem; font-size: 1rem; }
+.res-search .field input { cursor: text; }
+.res-search-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: .9rem; }
+.res-search-quick { display: flex; flex-wrap: wrap; gap: .5rem; }
+.res-search-quick .btn { min-height: 2.75rem; padding: .55rem 1.1rem; }
+.res-search-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: .9rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+.res-filter-count { min-width: 1.45rem; padding: 0 .35rem; border-radius: 999px; background: var(--brand); color: #fff; font-size: .8rem; line-height: 1.45rem; text-align: center; }
+.res-date-field { position: relative; }
+.res-date-field > input { padding-right: 3.2rem; }
+.res-date-pick { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 3rem; height: 3rem; color: var(--brand); border-radius: var(--radius-sm); }
+.res-date-pick:focus-within { outline: 3px solid var(--brand); outline-offset: -3px; }
+.res-date-pick input[type="date"] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
+
+.res-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: 1rem; scroll-margin-top: 104px; }
+.res-cards > .res-table-empty { grid-column: 1 / -1; margin: 0; }
+.res-card { display: flex; flex-direction: column; gap: .7rem; min-width: 0; padding: 1.1rem 1.1rem .5rem; border-radius: var(--radius-lg); overflow-wrap: anywhere; }
+.res-card.is-pending { border-color: rgba(217, 119, 6, .45); box-shadow: inset 0 4px #d97706, 0 10px 28px rgba(29, 28, 25, .08); }
+.res-card.is-cancelled { background: rgba(255, 252, 247, .5); box-shadow: none; }
+.res-card.is-cancelled :is(.res-card-when, .res-card-name) { color: var(--muted); }
+.res-card p, .res-card h2 { margin: 0; }
+.res-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.res-card-when { display: grid; font-size: 1.05rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.res-card-when > * { font-weight: 700; white-space: nowrap; }
+.res-card-weekday { text-transform: capitalize; }
+.res-card-name { font-size: 1.6rem; font-weight: 700; line-height: 1.15; }
+.res-card-service { margin-top: .2rem !important; color: #55636a; }
+.res-card-links { display: grid; }
+.res-card-links a { display: flex; align-items: center; gap: .7rem; min-height: 2.75rem; color: var(--brand-deep); font-weight: 600; text-decoration: none; }
+.res-card-links a span { text-decoration: underline; text-decoration-color: rgba(15, 126, 122, .35); text-underline-offset: .2em; }
+.res-card-links i { flex: none; width: 1.1rem; color: var(--brand); text-align: center; }
+.res-card-notes { padding: .5rem .8rem; border-radius: var(--radius-sm); background: rgba(30, 44, 47, .045); font-size: .92rem; }
+.res-card-bottom { display: grid; gap: .6rem; margin-top: auto; }
+.res-card-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .5rem; }
+.res-card-actions button {
+  display: grid; justify-items: center; align-content: center; gap: .3rem; min-height: 3.5rem; padding: .4rem .2rem; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: #fff; color: var(--text); font-size: .84rem; font-weight: 600; line-height: 1.15; overflow-wrap: normal;
+}
+.res-card-actions i { color: var(--brand); }
+.res-card-actions .fa-ban { color: #b45309; }
+.res-card-foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-top: 1px solid var(--line); padding-top: .35rem; }
+.res-card-delete { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: 0 .4rem; border: 0; background: none; color: #9c2a4b; font-size: .88rem; font-weight: 600; }
+.res-card :is(a, .res-card-actions button, .res-card-delete):focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; border-radius: var(--radius-sm); }
+@media (hover: hover) {
+  .res-card-actions button:hover { border-color: var(--brand); }
+  .res-card-delete:hover { text-decoration: underline; }
+}
+@media (max-width: 480px) {
+  .res-search-main { grid-template-columns: 1fr; }
+  .res-search-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .res-search-more > :first-child { grid-column: 1 / -1; }
+}
+
+/* Reservation opened from the admin calendar */
+.cal-detail { display: grid; gap: .2rem; margin: 0 0 1rem; padding: 0; list-style: none; text-align: left; }
+.cal-detail li { display: flex; align-items: center; gap: .8rem; min-height: 2.75rem; overflow-wrap: anywhere; line-height: 1.4; }
+.cal-detail li > span { min-width: 0; }
+.cal-detail i { flex: none; width: 1.2rem; color: var(--brand); text-align: center; }
+.cal-detail a { display: flex; align-items: center; min-height: 2.75rem; color: var(--brand-deep); font-weight: 600; }
 
 /* ───── Calendar legend ───── */
 .cal-legend {
@@ -2397,41 +2498,8 @@ a[x-apple-data-detectors] {
 /* ───── Mobile: tablet/large phone (≤820px) additions ───── */
 @media (max-width: 820px) {
 
-  /* Admin toolbar wraps */
-  .res-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.75rem;
-  }
-
-  .res-toolbar-group {
-    flex-wrap: wrap;
-  }
-
-  .res-toolbar-right {
-    margin-left: 0;
-    flex-direction: row;
-    align-items: center;
-  }
-
-  /* Admin table — reduce density */
-  .res-table thead th,
-  .res-table td {
-    padding: 0.55rem 0.65rem;
-    font-size: 0.82rem;
-  }
-
   .page-section-wide {
     width: calc(100% - 2rem);
-  }
-
-  .res-table {
-    min-width: 980px;
-  }
-
-  /* Hide lower-priority columns on tablet */
-  .res-table .hide-tablet {
-    display: none;
   }
 
   /* Profile reservation head: allow wrap */
@@ -2447,14 +2515,9 @@ a[x-apple-data-detectors] {
   }
 
   .calendar-shell .fc .fc-toolbar-title {
-    font-size: 1.4rem;
+    font-size: 1.25rem;
   }
 
-  .calendar-shell-admin .fc .fc-button-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
 }
 
 /* ───── Mobile: phone (≤560px) additions ───── */
@@ -2479,29 +2542,8 @@ a[x-apple-data-detectors] {
     font-size: 0.75rem;
   }
 
-  /* Admin table — compact on phone, rely on horizontal scroll */
-  .res-table thead th,
-  .res-table td {
-    padding: 0.45rem 0.5rem;
-    font-size: 0.78rem;
-  }
-
   .page-section-wide {
     width: calc(100% - 1.5rem);
-  }
-
-  .res-table {
-    min-width: 880px;
-  }
-
-  .th-filter {
-    font-size: 0.72rem;
-    padding: 0.25rem 0.4rem;
-    min-width: 3.5rem;
-  }
-
-  .res-table .td-notes {
-    max-width: 8rem;
   }
 
   .btn-icon {
@@ -2519,12 +2561,6 @@ a[x-apple-data-detectors] {
     font-size: 0.8rem;
   }
 
-  /* Admin toolbar */
-  .res-toolbar-group .btn {
-    font-size: 0.82rem;
-    padding: 0.75rem 1rem;
-  }
-
   /* Calendar */
   .calendar-shell .fc .fc-toolbar-title {
     font-size: 1.1rem;
@@ -2539,20 +2575,15 @@ a[x-apple-data-detectors] {
     padding: 0.85rem;
   }
 
-  .calendar-shell-admin .fc .fc-toolbar {
-    align-items: stretch;
-  }
-
   .calendar-shell-admin .fc .fc-toolbar-title {
     font-size: 1.2rem;
     line-height: 1.15;
   }
 
-  .calendar-shell-admin .fc-toolbar-chunk {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    justify-content: flex-start;
+  /* The date on its own line, arrows and "Today" below it */
+  .calendar-shell-admin .fc-toolbar-chunk:nth-child(2) {
+    order: -1;
+    flex-basis: 100%;
   }
 
   .calendar-shell-admin .fc-timegrid-slot {

@@ -1,7 +1,7 @@
 const { defineComponent, ref, onMounted, watch } = Vue;
 const { useI18n } = VueI18n;
 
-import { fetchJSON } from '../utils/api.js';
+import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { formatServiceName } from '../utils/formatters.js';
 import { store } from '../store.js';
 
@@ -26,13 +26,14 @@ export const ProfileView = defineComponent({
 
     async function cancelReservation(reservationId) {
       const result = await window.Swal.fire({
-        title: t('profile.cancelReservation'),
+        title: t('profile.cancelConfirm'),
         input: 'text',
         inputLabel: t('profile.cancellationReason'),
+        inputAttributes: { maxlength: 254 },
         showCancelButton: true,
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#0f7e7a',
+        confirmButtonText: t('profile.cancelReservation'),
+        cancelButtonText: t('reservation.back'),
+        confirmButtonColor: '#b83b5e',
         inputValidator: (value) => {
           if (!value) {
             return t('profile.enterReason');
@@ -62,9 +63,10 @@ export const ProfileView = defineComponent({
       } catch (error) {
         await window.Swal.fire({
           icon: 'error',
-          title: t('reservation.failed'),
+          title: localizedBackendMessage(error.data, store.language, t('reservation.failed')),
           confirmButtonColor: '#0f7e7a',
         });
+        await loadReservations();
       }
     }
 
@@ -72,6 +74,11 @@ export const ProfileView = defineComponent({
       return !reservation.active
         && (!!reservation.cancellation_reason
           || (typeof reservation.status === 'string' && reservation.status.startsWith('Zrušená')));
+    }
+
+    // A reservation waiting for approval can be cancelled too, it already holds the time.
+    function canCancel(reservation) {
+      return !reservation.is_past && !isCancelled(reservation);
     }
 
     function statusClass(reservation) {
@@ -138,6 +145,7 @@ export const ProfileView = defineComponent({
       loading,
       reservations,
       cancelReservation,
+      canCancel,
       statusClass,
       statusLabel,
       serviceName,
@@ -191,9 +199,9 @@ export const ProfileView = defineComponent({
           </div>
 
           <div class="res-history-foot">
-            <span class="res-created-label">{{ reservation.created_at }}</span>
+            <span class="res-created-label">{{ t('profile.created') }} {{ reservation.created_at.slice(0, 16) }}</span>
             <button
-              v-if="!reservation.is_past && reservation.active"
+              v-if="canCancel(reservation)"
               class="btn btn-danger-soft"
               @click="cancelReservation(reservation.id)"
             >

@@ -174,9 +174,11 @@ Cleared after sending and after signing out.
 - Via email link: `GET /approve_reservation_mail/<id>/` (no auth required — link-based).
 - Via admin UI: `POST /approve_reservation/` (superuser only).
 - On approval: `active=True`, `status="Schválená"`, confirmation email sent to client.
+- A cancelled reservation is never approved (`409 ALREADY_CANCELLED`): its time may be taken again.
 
 ### Cancellation:
 - Client cancels: `DELETE /deactivate_reservation/` — `active=False`, `status="Zrušená zákazníkom"`, notification email to salon.
+  The profile offers it for approved and waiting reservations. Only an own one (same e-mail, 403), not past (400) and not cancelled yet (409).
 - Admin cancels: `DELETE /deactivate_reservation_by_admin/` — includes cancellation reason, email to client.
 - Admin deletes entirely: `DELETE /delete_reservation/`.
 
@@ -388,6 +390,7 @@ all times are Slovak local time). It is meant for occasional changes (texts, pri
 via "Správa webu" in the user menu. Everyday work stays on the original simple pages inside the website
 layout: `/all_reservations/`, `/calendar_view_admin/`, `/settings_view/` (static/vue/views/AllReservationsView.js,
 CalendarAdminView.js, SettingsView.js) – the user menu links there, e-mails link to `/all_reservations/`.
+`/all_reservations/` is a table above 1240 px and cards below (phones, tablets); a new column or action belongs to both.
 Django admin (`/admin/`) is kept as "Pokročilá správa dát".
 
 - Frontend: `static/vue/admin/` (`AdminLayout.js`, `ui.js`, `components.js`, `useContent.js`, `views/*`),

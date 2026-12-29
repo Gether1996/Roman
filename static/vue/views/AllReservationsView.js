@@ -1,9 +1,9 @@
-const { defineComponent, reactive, ref, onMounted, watch } = Vue;
+const { computed, defineComponent, nextTick, reactive, ref, onBeforeUnmount, onMounted, watch } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
-import { escapeHtml } from '../utils/formatters.js';
+import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 export const AllReservationsView = defineComponent({
   name: 'AllReservationsView',
@@ -33,6 +33,21 @@ export const AllReservationsView = defineComponent({
     const order = ref('desc');
     let debounceTimer = null;
 
+    // The table with all its columns needs a wide screen; phones and tablets get cards.
+    const cardsQuery = window.matchMedia('(max-width: 1240px)');
+    const asCards = ref(cardsQuery.matches);
+    const onWidthChange = (event) => { asCards.value = event.matches; };
+    const filtersOpen = ref(false);
+    const resultsTop = ref(null);
+    const isFiltered = computed(() => Object.values(filters).some(Boolean));
+    const hiddenFilters = computed(() => Object.entries(filters)
+      .filter(([key, value]) => value && !['name_surname', 'date'].includes(key)).length);
+    // The filter itself stays a text (also "12.2026" finds something), the picker needs YYYY-MM-DD.
+    const pickedDate = computed(() => {
+      const match = filters.date.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+      return match ? `${match[3]}-${match[2]}-${match[1]}` : '';
+    });
+
     async function loadReservations(page = pagination.current_page) {
       if (!store.isSuperuser) {
         loading.value = false;
@@ -61,27 +76,70 @@ export const AllReservationsView = defineComponent({
       debounceTimer = setTimeout(() => loadReservations(1), 250);
     }
 
-    function setQuickDate(mode) {
+    function quickDate(mode) {
       const date = new Date();
       if (mode === 'tomorrow') {
         date.setDate(date.getDate() + 1);
       }
       const day = String(date.getDate()).padStart(2, '0');
       const month = String(date.getMonth() + 1).padStart(2, '0');
-      const year = date.getFullYear();
-      filters.date = `${day}.${month}.${year}`;
+      return `${day}.${month}.${date.getFullYear()}`;
+    }
+
+    function setQuickDate(mode) {
+      filters.date = quickDate(mode);
       loadReservations(1);
+    }
+
+    function pickDate(event) {
+      const [year, month, day] = event.target.value.split('-');
+      filters.date = day ? `${day}.${month}.${year}` : '';
+    }
+
+    function openDatePicker(event) {
+      try { event.target.showPicker(); } catch (error) { /* the browser opens it by itself */ }
+    }
+
+    function clearFilters() {
+      Object.keys(filters).forEach((key) => { filters[key] = ''; });
+      loadReservations(1);
+    }
+
+    async function goToPage(page) {
+      await loadReservations(page);
+      if (asCards.value) {
+        await nextTick();
+        resultsTop.value?.scrollIntoView({ block: 'start' });
+      }
+    }
+
+    function weekday(reservation) {
+      const [day, month, year] = reservation.date.split('.');
+      return new Date(year, month - 1, day).toLocaleDateString(locale.value, { weekday: 'short' });
+    }
+
+    const describe = (reservation) => `${reservation.name_surname}, ${reservation.date} ${reservation.slot}`;
+
+    async function showFailure(error) {
+      await window.Swal.fire({
+        icon: 'error',
+        title: localizedBackendMessage(error.data, store.language, t('reservation.failed')),
+        confirmButtonColor: '#0f7e7a',
+      });
+      loadReservations(pagination.current_page);
     }
 
     async function promptDeactivate(reservation) {
       const result = await window.Swal.fire({
-        title: t('admin.deactivateConfirm'),
+        title: t('profile.cancelConfirm'),
+        text: describe(reservation),
         input: 'text',
-        inputLabel: t('admin.internalNote'),
+        inputLabel: t(reservation.email ? 'admin.messageForClient' : 'admin.internalNote'),
+        inputAttributes: { maxlength: 200 },
         showCancelButton: true,
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#d97706',
+        confirmButtonText: t('profile.cancelReservation'),
+        cancelButtonText: t('reservation.back'),
+        confirmButtonColor: '#b45309',
       });
 
       if (!result.isConfirmed) {
@@ -95,16 +153,17 @@ export const AllReservationsView = defineComponent({
         });
         loadReservations(pagination.current_page);
       } catch (error) {
-        window.Swal.fire({ icon: 'error', title: t('reservation.failed'), confirmButtonColor: '#0f7e7a' });
+        showFailure(error);
       }
     }
 
     async function promptApprove(reservation) {
       const result = await window.Swal.fire({
         title: t('admin.approveConfirm'),
+        text: describe(reservation),
         showCancelButton: true,
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
+        confirmButtonText: t('admin.approve'),
+        cancelButtonText: t('reservation.back'),
         confirmButtonColor: '#0f7e7a',
       });
 
@@ -117,20 +176,21 @@ export const AllReservationsView = defineComponent({
           method: 'POST',
           body: JSON.stringify({ id: reservation.id }),
         });
+        store.notify(t('admin.approvedDone'));
         loadReservations(pagination.current_page);
       } catch (error) {
-        window.Swal.fire({ icon: 'error', title: t('reservation.failed'), confirmButtonColor: '#0f7e7a' });
+        showFailure(error);
       }
     }
 
     async function promptDelete(reservation) {
       const result = await window.Swal.fire({
         title: t('admin.deleteConfirm'),
-        text: reservation.name_surname,
+        text: describe(reservation),
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: t('common.delete'),
-        cancelButtonText: t('common.cancel'),
+        cancelButtonText: t('reservation.back'),
         confirmButtonColor: '#b83b5e',
       });
 
@@ -145,7 +205,7 @@ export const AllReservationsView = defineComponent({
         });
         loadReservations(pagination.current_page);
       } catch (error) {
-        window.Swal.fire({ icon: 'error', title: t('reservation.failed'), confirmButtonColor: '#0f7e7a' });
+        showFailure(error);
       }
     }
 
@@ -154,9 +214,10 @@ export const AllReservationsView = defineComponent({
         title: t('admin.addNoteFull'),
         input: 'text',
         inputValue: reservation.personal_note || '',
+        inputAttributes: { maxlength: 200 },
         showCancelButton: true,
         confirmButtonText: t('common.save'),
-        cancelButtonText: t('common.cancel'),
+        cancelButtonText: t('reservation.back'),
         confirmButtonColor: '#0f7e7a',
       });
 
@@ -171,7 +232,7 @@ export const AllReservationsView = defineComponent({
         });
         loadReservations(pagination.current_page);
       } catch (error) {
-        window.Swal.fire({ icon: 'error', title: t('reservation.failed'), confirmButtonColor: '#0f7e7a' });
+        showFailure(error);
       }
     }
 
@@ -186,7 +247,7 @@ export const AllReservationsView = defineComponent({
         icon: 'question',
         showCancelButton: true,
         confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
+        cancelButtonText: t('reservation.back'),
         confirmButtonColor: '#0f7e7a',
       });
       if (!result.isConfirmed) {
@@ -237,7 +298,11 @@ export const AllReservationsView = defineComponent({
     }
 
     watch(filters, queueReload, { deep: true });
-    onMounted(() => loadReservations(1));
+    onMounted(() => {
+      cardsQuery.addEventListener('change', onWidthChange);
+      loadReservations(1);
+    });
+    onBeforeUnmount(() => cardsQuery.removeEventListener('change', onWidthChange));
 
     return {
       store,
@@ -248,7 +313,21 @@ export const AllReservationsView = defineComponent({
       sortBy,
       order,
       locale,
+      asCards,
+      filtersOpen,
+      resultsTop,
+      isFiltered,
+      hiddenFilters,
+      pickedDate,
+      pickDate,
+      openDatePicker,
+      quickDate,
       setQuickDate,
+      clearFilters,
+      goToPage,
+      weekday,
+      phoneHref,
+      isCancelledRes,
       loadReservations,
       promptDeactivate,
       promptApprove,
@@ -275,8 +354,67 @@ export const AllReservationsView = defineComponent({
 
       <template v-else>
 
+        <!-- Search on phones and tablets -->
+        <div v-if="asCards" class="glass-panel res-search">
+          <div class="res-search-main">
+            <label class="field">
+              <span>{{ t('admin.name') }}</span>
+              <input v-model.trim="filters.name_surname" type="search" autocomplete="off" enterkeyhint="search" />
+            </label>
+            <div class="field res-date-field">
+              <label for="res-date">{{ t('admin.date') }}</label>
+              <input id="res-date" v-model.trim="filters.date" type="text" autocomplete="off" placeholder="DD.MM.YYYY" />
+              <span class="res-date-pick">
+                <i class="fa-solid fa-calendar-days" aria-hidden="true"></i>
+                <input type="date" :value="pickedDate" :aria-label="t('admin.pickDate')" @input="pickDate" @click="openDatePicker" />
+              </span>
+            </div>
+          </div>
+          <div class="res-search-quick">
+            <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('today') }" @click="setQuickDate('today')">{{ t('admin.today') }}</button>
+            <button type="button" class="btn btn-secondary-soft" :class="{ active: filters.date === quickDate('tomorrow') }" @click="setQuickDate('tomorrow')">{{ t('admin.tomorrow') }}</button>
+            <button type="button" class="btn btn-secondary-soft" :aria-expanded="filtersOpen" aria-controls="res-more-filters" @click="filtersOpen = !filtersOpen">
+              <i class="fa-solid fa-sliders" aria-hidden="true"></i> {{ t('admin.filters') }}<span v-if="hiddenFilters" class="res-filter-count">{{ hiddenFilters }}</span>
+            </button>
+            <button v-if="isFiltered" type="button" class="btn btn-ghost" @click="clearFilters">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i> {{ t('admin.clearFilters') }}
+            </button>
+          </div>
+          <div v-show="filtersOpen" id="res-more-filters" class="res-search-more">
+            <label class="field">
+              <span>{{ t('admin.status') }}</span>
+              <select v-model="filters.status">
+                <option value="">{{ t('admin.all') }}</option>
+                <option value="Čaká sa schválenie">{{ t('admin.pending') }}</option>
+                <option value="Schválená">{{ t('admin.approved') }}</option>
+                <option value="Zrušená">{{ t('admin.cancelledLabel') }}</option>
+                <option value="Zrušená zákazníkom">{{ t('admin.cancelledByClient') }}</option>
+                <option value="Zrušená Masérom">{{ t('admin.cancelledByTherapist') }}</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>{{ t('admin.worker') }}</span>
+              <select v-model="filters.worker">
+                <option value="">{{ t('admin.both') }}</option>
+                <option value="Roman">Roman</option>
+                <option value="Evka">Evka</option>
+              </select>
+            </label>
+            <label class="field"><span>{{ t('admin.time') }}</span><input v-model.trim="filters.slot" type="text" autocomplete="off" placeholder="HH:MM" /></label>
+            <label class="field"><span>{{ t('admin.service') }}</span><input v-model.trim="filters.type" type="text" autocomplete="off" /></label>
+            <label class="field"><span>{{ t('admin.phone') }}</span><input v-model.trim="filters.phone_number" type="tel" autocomplete="off" /></label>
+            <label class="field"><span>{{ t('admin.email') }}</span><input v-model.trim="filters.email" type="text" inputmode="email" autocomplete="off" /></label>
+            <label class="field">
+              <span>{{ t('admin.perPage') }}</span>
+              <select :value="pagination.files_per_page" @change="saveFilesPerPage($event.target.value)">
+                <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
         <!-- Toolbar -->
-        <div class="res-toolbar">
+        <div v-else class="res-toolbar">
           <div class="res-toolbar-group">
             <button class="btn btn-secondary-soft" @click="filters.worker = filters.worker === 'Roman' ? '' : 'Roman'; loadReservations(1)" :class="{ active: filters.worker === 'Roman' }">Roman</button>
             <button class="btn btn-secondary-soft" @click="filters.worker = filters.worker === 'Evka' ? '' : 'Evka'; loadReservations(1)" :class="{ active: filters.worker === 'Evka' }">Evka</button>
@@ -288,7 +426,7 @@ export const AllReservationsView = defineComponent({
             <button class="btn btn-secondary-soft" @click="setQuickDate('tomorrow')">
               <i class="fa-solid fa-calendar-plus"></i> {{ t('admin.tomorrow') }}
             </button>
-            <button class="btn btn-ghost" @click="Object.keys(filters).forEach(key => filters[key] = ''); loadReservations(1)">
+            <button class="btn btn-ghost" @click="clearFilters">
               <i class="fa-solid fa-xmark"></i> {{ t('admin.clearFilters') }}
             </button>
           </div>
@@ -300,8 +438,46 @@ export const AllReservationsView = defineComponent({
           </div>
         </div>
 
+        <!-- Cards on phones and tablets -->
+        <div v-if="asCards" ref="resultsTop" class="res-cards" :aria-busy="loading">
+          <p v-if="!reservations.length" class="glass-panel res-table-empty">{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
+          <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-pending': resStatusClass(r) === 'status-pending', 'is-cancelled': isCancelledRes(r) }">
+            <div class="res-card-head">
+              <p class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ r.date }}</strong> <span>{{ r.slot.replace('-', ' – ') }}</span></p>
+              <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
+            </div>
+            <div>
+              <h2 class="res-card-name">{{ r.name_surname }}</h2>
+              <p class="res-card-service"><span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>{{ r.worker }} · {{ r.massage_name || '-' }}</p>
+            </div>
+            <div v-if="r.phone_number || r.email" class="res-card-links">
+              <a v-if="r.phone_number" :href="phoneHref(r.phone_number)"><i class="fa-solid fa-phone" aria-hidden="true"></i><span>{{ r.phone_number }}</span></a>
+              <a v-if="r.email" :href="'mailto:' + r.email"><i class="fa-solid fa-envelope" aria-hidden="true"></i><span>{{ r.email }}</span></a>
+            </div>
+            <div v-if="r.special_request || r.personal_note || r.cancellation_reason" class="res-card-notes">
+              <div v-if="r.special_request" class="td-note"><span class="meta-label">{{ t('admin.client') }}</span> {{ r.special_request }}</div>
+              <div v-if="r.personal_note" class="td-note td-note--admin"><span class="meta-label">Admin</span> {{ r.personal_note }}</div>
+              <div v-if="r.cancellation_reason" class="td-note td-note--cancel"><span class="meta-label">{{ t('admin.cancellation') }}</span> {{ r.cancellation_reason }}</div>
+            </div>
+            <div class="res-card-bottom">
+              <button v-if="r.status === 'Čaká sa schválenie'" type="button" class="btn btn-primary-strong wide-button" @click="promptApprove(r)">
+                <i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}
+              </button>
+              <div class="res-card-actions">
+                <button v-if="!isCancelledRes(r)" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
+                <button type="button" @click="promptNote(r)"><i class="fa-solid fa-pen" aria-hidden="true"></i>{{ t('admin.addNote') }}</button>
+                <button type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
+              </div>
+              <div class="res-card-foot">
+                <span class="res-created-label">{{ t('profile.created') }} {{ r.created_at.slice(0, 16) }}</span>
+                <button type="button" class="res-card-delete" @click="promptDelete(r)"><i class="fa-solid fa-trash" aria-hidden="true"></i>{{ t('common.delete') }}</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
         <!-- Table -->
-        <div class="glass-panel res-table-wrap">
+        <div v-else class="glass-panel res-table-wrap">
           <table class="res-table">
             <thead>
               <tr>
@@ -323,7 +499,7 @@ export const AllReservationsView = defineComponent({
               <tr v-else-if="!reservations.length">
                 <td colspan="9" class="res-table-empty">{{ t('admin.noReservations') }}</td>
               </tr>
-              <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': !r.active }">
+              <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': isCancelledRes(r), 'row-pending': resStatusClass(r) === 'status-pending' }">
                 <td class="td-date"><strong>{{ r.date }}</strong></td>
                 <td class="td-time">{{ r.slot }}</td>
                 <td>
@@ -373,11 +549,11 @@ export const AllReservationsView = defineComponent({
 
         <!-- Pagination -->
         <div class="res-pagination">
-          <button class="btn btn-secondary-soft" :disabled="pagination.current_page <= 1" @click="loadReservations(pagination.current_page - 1)">
+          <button class="btn btn-secondary-soft" :disabled="pagination.current_page <= 1" :aria-label="t('admin.prev')" @click="goToPage(pagination.current_page - 1)">
             <i class="fa-solid fa-chevron-left"></i>
           </button>
           <span class="res-page-info">{{ pagination.current_page }} / {{ pagination.total_pages }} &nbsp;·&nbsp; {{ pagination.total_files }} {{ t('admin.total') }}</span>
-          <button class="btn btn-secondary-soft" :disabled="pagination.current_page >= pagination.total_pages" @click="loadReservations(pagination.current_page + 1)">
+          <button class="btn btn-secondary-soft" :disabled="pagination.current_page >= pagination.total_pages" :aria-label="t('admin.next')" @click="goToPage(pagination.current_page + 1)">
             <i class="fa-solid fa-chevron-right"></i>
           </button>
         </div>

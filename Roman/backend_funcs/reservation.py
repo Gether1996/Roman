@@ -925,6 +925,10 @@ def deactivate_reservation(request):
             reservation = Reservation.objects.get(id=json_data.get('reservation_id'))
             if not request.user.is_superuser and reservation.email != request.user.email:
                 return JsonResponse({'status': 'error', 'message_sk': 'Nemáte oprávnenie zrušiť túto rezerváciu.', 'message_en': 'You are not authorized to cancel this reservation.'}, status=403)
+            if not request.user.is_superuser and reservation.status in CANCELLED_STATUSES:
+                return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Táto rezervácia je už zrušená.', 'message_en': 'This reservation is already cancelled.'}, status=409)
+            if not request.user.is_superuser and reservation.datetime_to < datetime.now():
+                return JsonResponse({'status': 'error', 'error_code': 'RESERVATION_PAST', 'message_sk': 'Rezervácia, ktorá už prebehla, sa nedá zrušiť.', 'message_en': 'A past reservation cannot be cancelled.'}, status=400)
             before = reservation_snapshot(reservation)
             reservation.active = False
             reservation.status = 'Zrušená zákazníkom'
@@ -957,6 +961,8 @@ def approve_reservation(request):
         json_data = json.loads(request.body)
         try:
             reservation = Reservation.objects.get(id=json_data.get('id'))
+            if reservation.status in CANCELLED_STATUSES:  # e.g. cancelled by the client meanwhile, the time may be taken again
+                return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Rezervácia bola medzitým zrušená.', 'message_en': 'The reservation has been cancelled in the meantime.'}, status=409)
             before = reservation_snapshot(reservation)
             reservation.active = True
             reservation.status = 'Schválená'
