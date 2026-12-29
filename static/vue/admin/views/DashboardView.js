@@ -3,6 +3,7 @@ const { defineComponent, ref, computed, onMounted } = Vue;
 import { api, ui, toast, toastError, confirmDialog, promptDialog, fmtDate, fmtDateTime, relativeDay, plural, formatPrice, MONTHS, STATUS_META, todayISO } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
+import { escapeHtml } from '../../utils/formatters.js';
 
 export const DashboardView = defineComponent({
   name: 'DashboardView',
@@ -64,10 +65,6 @@ export const DashboardView = defineComponent({
     function monthLabel(ym) {
       const [y, m] = ym.split('-').map(Number);
       return `${MONTHS[m - 1].slice(0, 3)} ${String(y).slice(2)}`;
-    }
-
-    function escapeHtml(value) {
-      return String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     onMounted(load);

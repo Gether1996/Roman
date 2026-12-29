@@ -3,6 +3,7 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
+import { escapeHtml } from '../utils/formatters.js';
 
 export const AllReservationsView = defineComponent({
   name: 'AllReservationsView',
@@ -181,7 +182,7 @@ export const AllReservationsView = defineComponent({
       }
       const result = await window.Swal.fire({
         title: t('admin.resend'),
-        html: `${t('admin.resendConfirm')}<br><strong>${reservation.email}</strong>`,
+        html: `${t('admin.resendConfirm')}<br><strong>${escapeHtml(reservation.email)}</strong>`,
         icon: 'question',
         showCancelButton: true,
         confirmButtonText: t('common.confirm'),

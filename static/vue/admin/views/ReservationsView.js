@@ -7,12 +7,8 @@ import {
 import { adminComponents } from '../components.js';
 import { loadContent, contentState } from '../useContent.js';
 import { store } from '../../store.js';
-import { normalizeText } from '../../utils/formatters.js';
+import { escapeHtml, normalizeText } from '../../utils/formatters.js';
 import { HistoryEntry } from './HistoryView.js';
-
-function escapeHtml(value) {
-  return String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
 
 /* ------------------------------------------------------------------ detail */
 const ReservationDetail = defineComponent({

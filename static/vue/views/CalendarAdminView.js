@@ -3,6 +3,7 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON } from '../utils/api.js';
 import { store } from '../store.js';
+import { escapeHtml } from '../utils/formatters.js';
 
 export const CalendarAdminView = defineComponent({
   name: 'CalendarAdminView',
@@ -113,10 +114,10 @@ export const CalendarAdminView = defineComponent({
         eventClick(info) {
           const p = info.event.extendedProps;
           const lines = [
-            `<strong>${info.event.title}</strong>`,
+            `<strong>${escapeHtml(info.event.title)}</strong>`,
             `🕐 ${info.event.startStr.slice(11,16)} – ${info.event.endStr.slice(11,16)}`,
-            p.phone ? `📞 ${p.phone}` : '',
-            p.email ? `✉️ ${p.email}` : '',
+            p.phone ? `📞 ${escapeHtml(p.phone)}` : '',
+            p.email ? `✉️ ${escapeHtml(p.email)}` : '',
             `Status: ${p.active === 'True' ? t('admin.approved') : t('admin.pending')}`,
           ].filter(Boolean).join('<br>');
           window.Swal.fire({ html: lines, confirmButtonColor: '#0f7e7a', showConfirmButton: true });
