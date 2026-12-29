@@ -18,7 +18,8 @@ export const store = reactive({
   content: null,
   bookingRules: { lead_days: 2 },
   homeMedia: { gallery: true, vouchers: true },
-  authModalMode: null,
+  authModalMode: null, // login, register, forgot
+  authEmail: '',
   get role() {
     if (this.isSuperuser) return 'admin';
     return this.isAuthenticated ? 'client' : 'guest';
@@ -36,7 +37,8 @@ export const store = reactive({
     this.isBootstrapped = true;
     return data;
   },
-  openAuth(mode) {
+  openAuth(mode, email = '') {
+    this.authEmail = email;
     this.authModalMode = mode;
   },
   closeAuth() {

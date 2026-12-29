@@ -130,6 +130,11 @@ TIME_ZONE = 'UTC'
 - Login endpoint: `POST /login_api/` → JSON response.
 - Logout: `GET /logout/` → redirects to homepage.
 - `LOGIN_URL = '/admin/login/'` (Django default admin login).
+- Forgotten password (`Roman/backend_funcs/password_reset.py`): `POST /api/password-reset/` e-mails a link to `/nove-heslo/`, the page checks it with
+  `POST /api/password-reset/check/` and saves with `POST /api/password-reset/confirm/`. Django's own tokens, one use, `PASSWORD_RESET_TIMEOUT` = 1 hour.
+  Rules: the link is built only from `SITE_URL`; the token stays after `#` (never in a path or query, so never in access logs or Referer) and is never logged;
+  the answer (text, status, time) must not reveal whether the account exists; changing the password ends all sessions of the account.
+  Requests are limited to 3 per address in 30 minutes; the counter is in the memory of each gunicorn process, so the limit is approximate.
 - Two roles:
   - **Regular user** — can view their profile and cancel their own reservations.
   - **Superuser (admin)** — can access `settings_view`, `all_reservations`, `calendar_view_admin`; can create reservations directly (auto-approved); can approve/reject/delete reservations; can manage turned-off days and schedule.
@@ -245,6 +250,7 @@ Hours stored as `HH:MM` strings.
   - **Reservation approved** → to client.
   - **Admin cancels** → to client (with reason).
   - **Client cancels** → to salon admin.
+  - **Forgotten password** → to the account's address (`password_reset_email.html` + `.txt`, sent in a background thread).
 
 ---
 
@@ -294,6 +300,7 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 | `/` | `homepage` | Public |
 | `/reservation/` | `reservation` | Public |
 | `/profile/` | `profile` | Authenticated |
+| `/nove-heslo/` | `vue_app` (NewPasswordView.js) | Public, needs the link from the e-mail |
 | `/all_reservations/` | `all_reservations` | Superuser |
 | `/settings_view/` | `settings` | Superuser |
 | `/calendar_view_admin/` | `calendar_view_admin` | Superuser |

@@ -37,6 +37,9 @@ CONFIG_INI_PATH = Path(os.environ.get('CONFIG_INI_PATH', BASE_DIR / 'config.ini'
 
 LOGIN_URL = '/admin/login/'
 
+# How long the "forgotten password" link works (seconds)
+PASSWORD_RESET_TIMEOUT = 60 * 60
+
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',

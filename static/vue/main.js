@@ -10,6 +10,7 @@ import { HomeView } from './views/HomeView.js';
 import { ReservationView } from './views/ReservationView.js';
 import { ProfileView } from './views/ProfileView.js';
 import { LegalView } from './views/LegalView.js';
+import { NewPasswordView } from './views/NewPasswordView.js';
 // Everyday admin pages (simple, inside the normal website layout)
 import { AllReservationsView } from './views/AllReservationsView.js';
 import { CalendarAdminView } from './views/CalendarAdminView.js';
@@ -52,6 +53,7 @@ const routes = [
   { path: '/', component: HomeView, meta: { title: null } },
   { path: '/reservation/', component: ReservationView, meta: { title: { sk: 'Rezervácia', en: 'Reservation' } } },
   { path: '/profile/', component: ProfileView, meta: { title: { sk: 'Môj profil', en: 'My profile' } } },
+  { path: '/nove-heslo/', component: NewPasswordView, meta: { title: { sk: 'Nové heslo', en: 'New password' } } },
   { path: '/obchodne-podmienky/', component: LegalView, props: { page: 'terms' }, meta: { title: { sk: 'Obchodné podmienky', en: 'Terms' } } },
   { path: '/ochrana-osobnych-udajov/', component: LegalView, props: { page: 'privacy' }, meta: { title: { sk: 'Ochrana osobných údajov', en: 'Privacy policy' } } },
   { path: '/cookies/', component: LegalView, props: { page: 'cookies' }, meta: { title: { sk: 'Cookies', en: 'Cookies' } } },

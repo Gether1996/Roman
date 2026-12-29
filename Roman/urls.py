@@ -33,6 +33,7 @@ from Roman.backend_funcs.settings_view import (
     delete_turned_off_days,
     save_settings,
 )
+from Roman.backend_funcs.password_reset import password_reset_check, password_reset_confirm, password_reset_request
 from Roman.backend_funcs.users import delete_account, delete_saved_person, login_api, logout, registration
 from Roman.backend_funcs import admin_api
 from viewer.views import approve_reservation_mail, get_all_reservations_data, vue_app
@@ -48,6 +49,7 @@ urlpatterns = [
     path('obchodne-podmienky/', vue_app, name='terms'),
     path('ochrana-osobnych-udajov/', vue_app, name='privacy'),
     path('cookies/', vue_app, name='cookies'),
+    path('nove-heslo/', vue_app, name='new_password'),
     re_path(r'^sprava(?:/.*)?$', vue_app, name='admin_panel'),
     path('admin/', admin.site.urls),
 
@@ -83,6 +85,10 @@ urlpatterns = [
     path('api/admin/users/<int:user_id>/', admin_api.user_item),
     path('api/admin/history/', admin_api.history),
     path('api/delete-account/', delete_account, name='delete_account'),
+
+    path('api/password-reset/', password_reset_request, name='password_reset_request'),
+    path('api/password-reset/check/', password_reset_check, name='password_reset_check'),
+    path('api/password-reset/confirm/', password_reset_confirm, name='password_reset_confirm'),
 
     path('login_api/', login_api, name='login_api'),
     path('save_settings/', save_settings, name='save_settings'),

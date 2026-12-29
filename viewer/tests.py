@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import tempfile
 from datetime import datetime, time, timedelta
@@ -6,12 +7,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import TestCase, override_settings
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core import mail
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
+from django.utils.http import urlsafe_base64_encode
 
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.reservation import approve_token
-from viewer.models import AlreadyMadeReservation, GalleryPhoto, Reservation, SiteContentRevision, TurnedOffDay, VoucherPhoto
+from viewer.models import AlreadyMadeReservation, AuditLog, GalleryPhoto, Reservation, SiteContentRevision, TurnedOffDay, VoucherPhoto
 
 
 def _config_copy():
@@ -307,3 +312,111 @@ class AuditLogTests(BaseTest):
         LogEntry.objects.log_action(self.admin.id, ContentType.objects.get_for_model(Review).id, review.id, str(review), CHANGE, 'Zmenené Hviezdičky')
         entry = AuditLog.objects.get(area='system')
         self.assertIn('Pokročilá správa dát', entry.summary)
+
+
+@patch('Roman.backend_funcs.password_reset._in_background', lambda func, *args: func(*args))
+class PasswordResetTests(BaseTest):
+    PASSWORD = 'stare-heslo-1'
+    NEW_PASSWORD = 'nove-heslo-22'
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.user = CustomUser.objects.create_user(username='k', email='Klient@test.sk', password=self.PASSWORD, name='K', surname='T')
+
+    def ask(self, email='klient@test.sk', client=None):
+        return self.post('/api/password-reset/', {'email': email}, client)
+
+    def link(self):
+        """uid and token from the last e-mail, the same in the text and in the HTML part."""
+        message = mail.outbox[-1]
+        found = re.search(r'https://web\.test/nove-heslo/#([\w-]+)\.([\w-]+)', message.body)
+        self.assertIn(found.group(0), message.alternatives[0][0])
+        return {'uid': found.group(1), 'token': found.group(2)}
+
+    def confirm(self, link, password=NEW_PASSWORD, client=None):
+        return self.post('/api/password-reset/confirm/', {**link, 'password': password}, client)
+
+    def sign_in(self, password, client=None):
+        return self.post('/login_api/', {'email': self.user.email, 'password': password}, client)
+
+    @override_settings(SITE_URL='https://web.test/')
+    def test_whole_way_from_the_email(self):
+        elsewhere = Client()
+        self.assertEqual(self.sign_in(self.PASSWORD, elsewhere).status_code, 200)
+        self.client.post('/api/password-reset/', json.dumps({'email': 'klient@test.sk'}), content_type='application/json', HTTP_HOST='testserver',
+                         HTTP_X_FORWARDED_HOST='utocnik.test')
+        self.assertEqual(mail.outbox[0].to, ['Klient@test.sk'])
+        link = self.link()
+
+        # opening the page and checking the link does not use it up
+        self.assertEqual(self.client.get('/nove-heslo/').status_code, 200)
+        for _ in range(2):
+            self.assertEqual(self.post('/api/password-reset/check/', link).json(), {'status': 'success', 'email': 'Klient@test.sk'})
+        short = self.confirm(link, 'kratke1')
+        self.assertEqual((short.status_code, short.json()['error_code']), (400, 'PASSWORD_TOO_SHORT'))
+
+        self.assertEqual(self.confirm(link).status_code, 200)
+        self.assertFalse(elsewhere.get('/api/bootstrap/').json()['is_authenticated'])
+        self.assertEqual(self.confirm(link, 'este-ine-heslo').json()['error_code'], 'INVALID_LINK')
+        self.assertEqual(self.post('/api/password-reset/check/', link).json()['error_code'], 'INVALID_LINK')
+        self.assertEqual(self.sign_in(self.PASSWORD).status_code, 400)
+        self.assertEqual(self.sign_in(self.NEW_PASSWORD).status_code, 200)
+
+        entry = AuditLog.objects.get(area='account', action='update')
+        self.assertNotIn(link['token'], entry.summary + entry.changes)
+
+    def test_answer_does_not_tell_whether_the_account_exists(self):
+        CustomUser.objects.create_user(username='n', email='neaktivny@test.sk', password=self.PASSWORD, is_active=False)
+        answers = [self.ask(), self.ask('nikto@test.sk'), self.ask('neaktivny@test.sk')]
+        self.assertEqual(len(mail.outbox), 1)
+        with patch('Roman.backend_funcs.password_reset.EmailMultiAlternatives.send', side_effect=OSError('secret detail')), \
+                self.assertLogs('Roman.backend_funcs.password_reset', 'ERROR') as logs:
+            answers.append(self.ask())
+        self.assertEqual({(a.status_code, a.content) for a in answers}, {(200, answers[0].content)})
+        self.assertEqual(logs.output, ['ERROR:Roman.backend_funcs.password_reset:Password reset e-mail failed: OSError'])
+
+    def test_repeated_requests_are_limited_the_same_way_for_everybody(self):
+        for email in ('klient@test.sk', 'nikto@test.sk'):
+            self.assertEqual([self.ask(e).status_code for e in (email, email.upper(), email, email)], [200, 200, 200, 429])
+        self.assertEqual(self.ask().content, self.ask('nikto@test.sk').content)
+        self.assertEqual(len(mail.outbox), 3)
+
+    @override_settings(SITE_URL='https://web.test')
+    def test_expired_foreign_and_broken_links(self):
+        self.ask()
+        link = self.link()
+        with patch.object(PasswordResetTokenGenerator, '_now', return_value=datetime.now() + timedelta(minutes=59)):
+            self.assertEqual(self.post('/api/password-reset/check/', link).status_code, 200)
+        with patch.object(PasswordResetTokenGenerator, '_now', return_value=datetime.now() + timedelta(minutes=61)):
+            self.assertEqual(self.confirm(link).json()['error_code'], 'INVALID_LINK')
+        admin_uid = urlsafe_base64_encode(str(self.admin.pk).encode())
+        big_uid = urlsafe_base64_encode(b'9' * 40)
+        for broken in ({}, {'uid': 'x', 'token': 'y'}, {**link, 'uid': admin_uid}, {**link, 'uid': big_uid}, {**link, 'uid': '__'}, {**link, 'token': None}):
+            self.assertEqual(self.confirm(broken).json()['error_code'], 'INVALID_LINK')
+        CustomUser.objects.filter(pk=self.user.pk).update(is_active=False)
+        self.assertEqual(self.confirm(link).json()['error_code'], 'INVALID_LINK')
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.PASSWORD))
+
+    @override_settings(SITE_URL='https://web.test')
+    def test_own_session_ends_but_the_language_stays(self):
+        self.sign_in(self.PASSWORD)
+        self.client.post('/switch_language/en/')
+        self.ask()
+        self.assertEqual(self.confirm(self.link()).status_code, 200)
+        state = self.client.get('/api/bootstrap/').json()
+        self.assertEqual((state['is_authenticated'], state['language']), (False, 'en'))
+
+    def test_only_posts_with_csrf_token(self):
+        strict = Client(enforce_csrf_checks=True)
+        for url in ('/api/password-reset/', '/api/password-reset/check/', '/api/password-reset/confirm/'):
+            self.assertEqual(self.client.get(url).status_code, 405)
+            self.assertEqual(self.post(url, {'email': 'klient@test.sk'}, strict).status_code, 403)
+        for bad in ('[]', 'x', '{"email": ["a@b.sk"]}', '{"email": "bez-zavinaca"}'):
+            self.assertEqual(self.client.post('/api/password-reset/', bad, content_type='application/json').status_code, 400)
+        self.assertEqual(mail.outbox, [])
+
+    def test_page_does_not_leak_its_address(self):
+        self.assertEqual(self.client.get('/nove-heslo/').headers['Referrer-Policy'], 'same-origin')
