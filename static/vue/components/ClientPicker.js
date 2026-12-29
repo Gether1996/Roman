@@ -2,11 +2,43 @@ const { defineComponent, ref, computed, watch, nextTick, onMounted, onBeforeUnmo
 const { useI18n } = VueI18n;
 
 import { storedMassage } from '../store.js';
-import { indexClients, markEmail, markPhone, markText, searchClients } from '../utils/clients.js';
+import { indexClients, markEmail, markPhone, markText, searchClients, similarClients } from '../utils/clients.js';
 import { plainDate } from '../utils/dates.js';
 
 const RECENT_SHOWN = 8;
 const FOUND_SHOWN = 30;
+
+/** Under the fields of a new client: saved ones who may be the same person, so that nobody is there twice. */
+export const SimilarClients = defineComponent({
+  name: 'SimilarClients',
+  props: { clients: { type: Array, default: () => [] }, client: { type: Object, default: null }, contact: { type: Object, required: true }, lang: { type: String, required: true } },
+  emits: ['pick'],
+  setup(props, { emit }) {
+    const i18n = useI18n();
+    const index = computed(() => indexClients(props.clients));
+    async function pick(client) {
+      emit('pick', client);
+      await nextTick();
+      document.querySelector('.client-card .client-change')?.focus();
+    }
+    return {
+      pick,
+      title: computed(() => i18n.t('client.similar', {}, { locale: props.lang })),
+      similar: computed(() => (props.client && !props.client.id ? similarClients(index.value, props.contact) : [])),
+    };
+  },
+  template: `
+    <div class="client-similar" role="status">
+      <template v-if="similar.length">
+        <strong>{{ title }}</strong>
+        <button v-for="one in similar" :key="one.id" type="button" @click="pick(one)">
+          <span>{{ one.name_surname }}</span>
+          <small v-if="one.phone || one.email">{{ [one.phone, one.email].filter(Boolean).join(' · ') }}</small>
+        </button>
+      </template>
+    </div>
+  `,
+});
 
 /** Admin only: finds a saved client by name, phone or e-mail, or starts a new one. Used in /reservation/ and /sprava/.
  *  `client` is the chosen option from /api/reservation-bootstrap/, { id: '' } for a new one, null while searching.
@@ -26,7 +58,7 @@ export const ClientPicker = defineComponent({
     editable: Boolean, // the contact can be changed on this screen
     editing: Boolean, // and its fields are just shown under the card
     hint: { type: String, default: '' },
-    error: { type: String, default: '' },
+    errors: { type: Array, default: () => [] }, // keys of texts
     autofocus: Boolean,
     lang: { type: String, required: true },
   },
@@ -34,6 +66,7 @@ export const ClientPicker = defineComponent({
   setup(props, { emit }) {
     const i18n = useI18n();
     const t = (key) => i18n.t(key, {}, { locale: props.lang });
+    const error = computed(() => props.errors.map(t).join(' '));
     const root = ref(null);
     const input = ref(null);
     const list = ref(null);
@@ -56,9 +89,9 @@ export const ClientPicker = defineComponent({
       email: markEmail(client, props.query),
       visit: client.last ? lastText(client.last) : (client.next ? nextText(client.next) : ''),
     })) : []));
-    // The last option starts a new client; not before the list has come, Enter would make a duplicate.
-    const newIndex = computed(() => (props.loading ? -1 : rows.value.length));
-    const count = computed(() => (props.loading ? 0 : rows.value.length + 1));
+    // The last option starts a new client. Before the list has come Enter does not choose it, it would make a duplicate.
+    const newIndex = computed(() => rows.value.length);
+    const count = computed(() => rows.value.length + 1);
     const status = computed(() => {
       if (!open.value) return '';
       if (props.loading) return t('client.loading');
@@ -158,7 +191,7 @@ export const ClientPicker = defineComponent({
     onBeforeUnmount(() => window.visualViewport?.removeEventListener('resize', place));
 
     return {
-      t, root, input, list, open, active, maxHeight, searching, found, shown, rows, newIndex, status, optionId, lastText, nextText,
+      t, error, root, input, list, open, active, maxHeight, searching, found, shown, rows, newIndex, status, optionId, lastText, nextText,
       show, onFocus, onFocusOut, onInput, onKeydown, choose,
     };
   },
@@ -169,7 +202,7 @@ export const ClientPicker = defineComponent({
           <small v-if="!client.id" class="client-tag">{{ t('client.new') }}</small>
           <strong v-if="client.id || !editing">{{ contact.name_surname || '–' }}</strong>
         </div>
-        <button type="button" class="client-link client-change" :aria-label="t('client.changeLabel')" @click="$emit('clear')">{{ t('reservation.change') }}</button>
+        <button type="button" class="client-link client-change" :aria-label="client.id ? t('client.changeLabel') : null" @click="$emit('clear')">{{ t(client.id ? 'reservation.change' : 'client.back') }}</button>
         <div class="client-card-text">
           <span v-if="contact.phone && !editing">{{ contact.phone }}</span>
           <span v-if="contact.email && !editing">{{ contact.email }}</span>
@@ -184,10 +217,13 @@ export const ClientPicker = defineComponent({
         </button>
       </div>
 
-      <template v-else>
+      <p v-if="client && error" class="client-check" role="alert" tabindex="-1">{{ error }}</p>
+
+      <template v-if="!client">
         <label class="client-label" :for="id">{{ t('client.label') }}</label>
         <small v-if="hint" :id="id + '-hint'" class="client-hint">{{ hint }}</small>
         <small v-if="error" :id="id + '-error'" class="field-error">{{ error }}</small>
+        <div class="client-find">
         <div class="client-search">
           <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
           <input
@@ -215,7 +251,7 @@ export const ClientPicker = defineComponent({
                 </span>
                 <small v-if="row.visit">{{ row.visit }}</small>
               </li>
-              <li v-if="newIndex >= 0" :id="optionId(newIndex)" key="new" role="option" :aria-selected="active === newIndex"
+              <li :id="optionId(newIndex)" key="new" role="option" :aria-selected="active === newIndex"
                 class="client-option client-option-new" :class="{ active: active === newIndex }" @click="choose(newIndex)">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i>
                 <strong>{{ t('client.new') }}<template v-if="searching">: {{ query.trim() }}</template></strong>
@@ -223,6 +259,8 @@ export const ClientPicker = defineComponent({
             </ul>
             <p v-if="searching && found.length > rows.length" class="client-note">{{ t('client.more').replace('[shown]', rows.length).replace('[n]', found.length) }}</p>
           </div>
+        </div>
+        <button type="button" class="client-new" @click="$emit('create', query)"><i class="fa-solid fa-plus" aria-hidden="true"></i> {{ t('client.new') }}</button>
         </div>
         <span class="visually-hidden" role="status">{{ status }}</span>
       </template>

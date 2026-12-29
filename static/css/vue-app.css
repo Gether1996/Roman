@@ -1320,7 +1320,21 @@ html.has-window { overflow: hidden; }
 .client-label { display: block; margin: 0; font-size: .92rem; font-weight: 700; }
 .client-picker .field-error { display: block; }
 .client-hint { display: block; color: var(--muted); font-size: .88rem; }
-.client-search { position: relative; margin-top: .4rem; }
+/* The button for a new client is beside the search, on a narrow screen under it */
+.client-find { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.client-search { position: relative; flex: 999 1 17rem; min-width: 0; }
+.client-new, .client-similar button {
+  min-height: 3rem; padding: .5rem 1.1rem; border: 1px solid rgba(15, 126, 122, .45); border-radius: var(--radius-sm); background: #fff; color: var(--brand-deep); font: inherit; font-weight: 600;
+}
+.client-new { flex: 1 0 auto; }
+@media (hover: hover) { .client-new:hover, .client-similar button:hover { background: #e3f1ee; } }
+.client-check { margin: .6rem 0 0; padding: .7rem 1rem; border-radius: var(--radius-sm); background: #fbeed8; color: #6b3f00; font-size: .92rem; outline: none; scroll-margin: 6rem; }
+.client-similar { display: grid; gap: .5rem; }
+.client-similar:not(:empty) { margin: 0 0 1rem; }
+.client-similar button { display: grid; gap: .1rem; text-align: left; overflow-wrap: anywhere; }
+.client-similar button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.client-similar small { color: var(--muted); font-size: .88rem; font-weight: 400; }
+.booking-new-client { margin-top: .8rem; }
 .client-search > i { position: absolute; top: 1.5rem; left: 1rem; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .client-picker .client-search input[type=text] {
   width: 100%; min-height: 3rem; padding: .7rem 1rem .7rem 2.7rem; border: 1px solid rgba(30, 44, 47, .2); border-radius: var(--radius-sm);
@@ -1346,7 +1360,7 @@ html.has-window { overflow: hidden; }
 .client-option small, .client-card small { color: var(--muted); font-size: .84rem; }
 .client-contact { display: flex; flex-wrap: wrap; gap: 0 .9rem; font-size: .92rem; }
 .client-option mark { padding: 0; background: none; color: var(--brand-deep); font-weight: 800; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
-.client-option-new { display: flex; align-items: center; justify-content: flex-start; gap: .6rem; color: var(--brand-deep); }
+.client-option-new { position: sticky; bottom: 0; background: #fff; /* in sight even under a long list */ display: flex; align-items: center; justify-content: flex-start; gap: .6rem; color: var(--brand-deep); }
 .client-card {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; align-items: center; padding: .4rem 1rem .8rem; border: 1px solid rgba(15, 126, 122, .35);
   border-radius: var(--radius-sm); background: #fff;

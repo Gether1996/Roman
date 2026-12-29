@@ -1,6 +1,6 @@
 // Search in the saved clients (admin only) and the state of the chosen one. Everything stays in memory:
 // never put a name, phone or e-mail in the address or in the storage of the browser.
-const { ref, nextTick } = Vue;
+const { ref, nextTick, watch } = Vue;
 
 import { normalizeText } from './formatters.js';
 
@@ -128,6 +128,27 @@ export function contactFrom(query) {
   return { name_surname: name.join(' '), email, phone: enough ? phone : '' };
 }
 
+/** The same word or one letter different; short words only the same. */
+function near(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (a[i] === b[i]) i += 1;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
+}
+
+/** Saved clients who may be the new one being written: the same phone, the same e-mail or nearly the same name in any order. */
+export function similarClients(index, contact) {
+  const wordsOf = (name) => name.split(/\s+/).filter(Boolean);
+  const words = wordsOf(normalizeText(contact.name_surname));
+  const email = normalizeText(contact.email).trim();
+  const digits = nationalDigits(contact.phone);
+  const sameName = (theirs) => words.length > 0 && theirs.length === words.length && words.every((word) => theirs.some((other) => near(word, other)));
+  const sameContact = (entry) => (email && entry.email === email) || (digits.length >= 6 && entry.digits === digits);
+  const found = [...index.filter(sameContact), ...index.filter((entry) => !sameContact(entry) && sameName(wordsOf(entry.name)))];
+  return found.slice(0, 3).map((entry) => entry.client);
+}
+
 /** 'The same as last time': only while the therapist and the service are still offered. */
 export function lastChoice(client, services, therapists) {
   const visit = client?.last || client?.next;
@@ -138,17 +159,21 @@ export function lastChoice(client, services, therapists) {
   return service ? { worker: visit.worker, service } : null;
 }
 
-/** Chosen client of a form with name_surname, email and phone. `nameField` is the id of its name input. */
-export function useClientChoice(form, nameField) {
+/** Chosen client of a form with name_surname, email and phone. `nameField` is the id of its name input, `pickerField` of the search. */
+export function useClientChoice(form, nameField, pickerField) {
   const client = ref(null); // a saved one, or { id: '' } for a new one
   const clientQuery = ref('');
   const contactOpen = ref(false); // the contact is being edited in the form
+  const clientError = ref([]); // keys of the texts, the picker shows them
+  let draft = null; // what was typed for a new client, while its text in the search is not changed
+  let checkedAt = 0;
 
   function fill({ name_surname = '', email = '', phone = '' }) {
     Object.assign(form, { name_surname, email, phone });
   }
 
   function pickClient(option) {
+    draft = null;
     client.value = option;
     clientQuery.value = '';
     contactOpen.value = false;
@@ -164,14 +189,16 @@ export function useClientChoice(form, nameField) {
 
   function newClient(query) {
     client.value = { id: '' };
-    fill(contactFrom(query));
+    fill(draft && draft.text === query ? draft.contact : contactFrom(query));
     clientQuery.value = '';
-    editContact();
+    return editContact();
   }
 
   /** Back to the search; what was typed for a new client is not lost. */
   function clearClient() {
-    clientQuery.value = client.value && !client.value.id ? [form.name_surname, form.phone, form.email].filter(Boolean).join(' ') : '';
+    const { name_surname, email, phone } = form;
+    clientQuery.value = client.value && !client.value.id ? [name_surname, phone, email].filter(Boolean).join(' ') : '';
+    draft = clientQuery.value ? { text: clientQuery.value, contact: { name_surname, email, phone } } : null;
     client.value = null;
     contactOpen.value = false;
     fill({});
@@ -180,7 +207,36 @@ export function useClientChoice(form, nameField) {
   function forgetClient() {
     clearClient();
     clientQuery.value = '';
+    draft = null;
   }
 
-  return { client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient, forgetClient };
+  watch(client, () => { clientError.value = []; });
+
+  /** Before sending. True = a client is chosen. Otherwise nothing may be sent: the found ones are shown, or what was typed becomes
+   *  a new client to check, and only another press sends it (not the second click of a double one). */
+  async function requireClient(clients) {
+    if (client.value) return Date.now() - checkedAt > 700;
+    const typed = clientQuery.value.trim();
+    if (!typed || searchClients(indexClients(clients), typed).length) {
+      clientError.value = [typed ? 'client.choose' : 'client.required'];
+      await nextTick();
+      document.getElementById(pickerField)?.focus();
+      return false;
+    }
+    client.value = { id: '' };
+    contactOpen.value = true;
+    fill(draft && draft.text === clientQuery.value ? draft.contact : contactFrom(typed));
+    clientQuery.value = '';
+    checkedAt = Date.now();
+    await nextTick();
+    clientError.value = ['client.check', !form.name_surname && 'reservation.errorNoName', !form.email && 'client.noEmail'].filter(Boolean);
+    await nextTick();
+    // With the name known no keyboard covers the text and the offered clients
+    const target = form.name_surname ? document.querySelector('.client-check') : document.getElementById(nameField);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center' });
+    return false;
+  }
+
+  return { client, clientQuery, contactOpen, clientError, requireClient, pickClient, newClient, editContact, clearClient, forgetClient };
 }

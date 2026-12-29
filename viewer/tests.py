@@ -261,6 +261,15 @@ class SavedClientsTests(BaseTest):
         self.assertEqual(self.saved(), ('anna.a@test.sk', '0900 111 111'))
         self.assertEqual({(o['email'], o['phone']) for o in self.options()}, {('anna.a@test.sk', '0900 111 111'), ('anna.b@test.sk', '0900 222 222')})
 
+    def test_new_client_written_by_the_admin_is_offered_next_time(self):
+        self.assertEqual(self.options(), [])
+        name_only = self.booking(nameSurname='Nový Klient', email='', phone='')
+        self.assertEqual(self.post('/create_reservation/', name_only, client=self.staff).status_code, 200)
+        self.post('/create_reservation/', self.booking(timeSlot='13:00', nameSurname='Druhá Nová', email='', phone='0900 555 555'), client=self.staff)
+        self.assertEqual({(o['name_surname'], o['email'], o['phone']) for o in self.options()}, {('Nový Klient', '', ''), ('Druhá Nová', '', '0900 555 555')})
+        self.assertTrue(all(o['next'] for o in self.options()))
+        self.assertEqual(self.client.get('/api/reservation-bootstrap/').json()['user_options'], [])
+
     def test_booking_by_the_admin_never_erases_a_known_contact(self):
         AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna@test.sk', phone_number='0900 111 111')
         for hour, email, phone in ((9, '', ''), (11, '', '+421 900 111 111'), (13, 'ANNA@test.sk', ''), (15, '', '0900 999 999')):

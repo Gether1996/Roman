@@ -161,6 +161,10 @@ export const messages = {
       loading: 'Načítavajú sa klienti...',
       failed: 'Klientov sa nepodarilo načítať.',
       required: 'Vyberte klienta alebo zadajte nového.',
+      choose: 'Vyberte klienta zo zoznamu, alebo ťuknite na „Nový klient“.',
+      check: 'Nikoho ste nevybrali, preto sa uloží nový klient. Skontrolujte údaje a rezerváciu vytvorte ešte raz.',
+      similar: 'Nie je to niekto z uložených?',
+      back: 'Hľadať klienta',
     },
     reservation: {
       title: 'Rezervácia',
@@ -636,6 +640,10 @@ export const messages = {
       loading: 'Loading clients...',
       failed: 'The clients could not be loaded.',
       required: 'Choose a client or enter a new one.',
+      choose: 'Choose a client from the list, or tap “New client”.',
+      check: 'You have not chosen anybody, so a new client will be saved. Check the details and create the reservation once more.',
+      similar: 'Is it one of your saved clients?',
+      back: 'Search clients',
     },
     reservation: {
       title: 'Reservation',

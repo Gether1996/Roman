@@ -216,6 +216,10 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - Search by name, phone and e-mail: words in any order, without diacritics; `+421 900…` = `0900…`. Matches are marked as text, never as HTML.
 - The list is `user_options` of `GET /api/reservation-bootstrap/` (`client_options()`, always 2 queries), empty for everybody except a superuser. A reservation under a saved name
   with another e-mail or phone is offered as a separate person, so two people of the same name can be told apart.
+- "+ Nový klient" is always in sight: beside or under the search, and at the bottom of the open list, also while the list loads or when it failed. It opens the three fields (in `/reservation/` also in step 1) with what was
+  typed in the search; "Hľadať klienta" goes back and nothing typed is lost. Only the name is required from the admin.
+- Sending without a chosen client never sends (`requireClient()`): found clients are shown, an unknown one opens as a new client to check and only another press saves him. Saved people with the same phone or e-mail
+  or nearly the same name are offered under the fields (`SimilarClients`), so that nobody is saved twice.
 - Never put the name, phone or e-mail in the address or in the storage of the browser.
 - `/sprava/` offers only the starts where the whole service fits; when today is full and nobody has chosen a day, it moves to the nearest free one. Any other time can be still typed.
 

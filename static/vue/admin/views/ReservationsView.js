@@ -8,7 +8,7 @@ import {
 import { adminComponents } from '../components.js';
 import { loadContent, contentState } from '../useContent.js';
 import { store } from '../../store.js';
-import { ClientPicker } from '../../components/ClientPicker.js';
+import { ClientPicker, SimilarClients } from '../../components/ClientPicker.js';
 import { addMinutes, mayFit, startsFor } from '../../utils/booking.js';
 import { lastChoice, useClientChoice } from '../../utils/clients.js';
 import { phoneHref } from '../../utils/formatters.js';
@@ -347,7 +347,7 @@ const ReservationDetail = defineComponent({
 /* ------------------------------------------------------------ new booking */
 const NewReservation = defineComponent({
   name: 'NewReservation',
-  components: { ...adminComponents, ClientPicker, LoadFailed },
+  components: { ...adminComponents, ClientPicker, SimilarClients, LoadFailed },
   emits: ['close', 'created', 'open'],
   setup(props, { emit }) {
     const { t } = useI18n();
@@ -377,12 +377,10 @@ const NewReservation = defineComponent({
     const clients = ref([]);
     const clientsLoading = ref(false);
     const clientsFailed = ref(false);
-    const clientError = ref('');
-    const { client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient } = useClientChoice(form, 'adm-client-name');
+    const { client, clientQuery, contactOpen, clientError, requireClient, pickClient, newClient, editContact, clearClient } = useClientChoice(form, 'adm-client-name', 'adm-client');
     const lastTime = computed(() => lastChoice(client.value, contentState.content?.services || [], contentState.content?.therapists || []));
     const lastTimeText = computed(() => (lastTime.value ? `${lastTime.value.service.name.sk || lastTime.value.service.backend_name} · ${lastTime.value.worker}` : ''));
     const repeated = computed(() => !!lastTime.value && form.worker === lastTime.value.worker && form.serviceId === lastTime.value.service.id);
-    watch(client, () => { clientError.value = ''; });
 
     async function loadClients() {
       clientsLoading.value = true;
@@ -524,11 +522,7 @@ const NewReservation = defineComponent({
 
     async function submit() {
       error.value = '';
-      if (!client.value) {
-        clientError.value = 'Vyberte klienta alebo zadajte nového.';
-        document.getElementById('adm-client')?.focus();
-        return;
-      }
+      if (!(await requireClient(clients.value))) return;
       if (!form.name_surname.trim()) { error.value = 'Zadajte meno klienta.'; editContact(); return; }
       if (!form.massage_name) { error.value = 'Vyberte službu.'; return; }
       if (!form.time) { error.value = 'Vyberte čas začiatku.'; return; }
@@ -592,7 +586,7 @@ const NewReservation = defineComponent({
       <client-picker
         id="adm-client" v-model:query="clientQuery" class="adm-client" lang="sk" :autofocus="!sourceId"
         :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
-        :repeat="source ? '' : lastTimeText" :repeated="repeated" :error="clientError" editable :editing="contactOpen"
+        :repeat="source ? '' : lastTimeText" :repeated="repeated" :errors="clientError" editable :editing="contactOpen"
         @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @repeat="repeatLast" @retry="loadClients"
       />
       <p v-if="savedContact && client" class="adm-alert is-info adm-saved-contact">
@@ -604,6 +598,7 @@ const NewReservation = defineComponent({
         <a-field label="Telefón"><input v-model.trim="form.phone" type="tel" maxlength="20" autocomplete="off" /></a-field>
         <a-field label="E-mail" hint="Ak ho vyplníte, klientovi príde potvrdenie."><input v-model.trim="form.email" type="email" maxlength="254" autocomplete="off" /></a-field>
       </div>
+      <similar-clients :clients="clients" :client="client" :contact="form" lang="sk" @pick="pickClient" />
       <template v-if="source">
         <p v-if="!serviceOpen" class="adm-next-what"><strong>{{ form.massage_name }} · {{ form.worker }}</strong>
           <button type="button" class="client-link" aria-label="Zmeniť službu alebo terapeuta" @click="serviceOpen = true">Zmeniť</button></p>

@@ -7,7 +7,7 @@ import { addDays, addMinutes, daysBetween, groupStarts, mayFit, mondayOf, starts
 import { dayDate, longDate, monthName, shortDate, weekdayNames } from '../utils/dates.js';
 import { forgetChoice, forgetSent, recallChoice, recallSent, rememberChoice, rememberSent } from '../utils/bookingChoice.js';
 import { lastChoice, useClientChoice } from '../utils/clients.js';
-import { ClientPicker } from '../components/ClientPicker.js';
+import { ClientPicker, SimilarClients } from '../components/ClientPicker.js';
 import { store, tr, section, canBook, phonesOf } from '../store.js';
 
 // Booking in 3 steps, one on the screen at a time: massage -> day and time -> contact details.
@@ -32,6 +32,38 @@ function useMedia(query) {
   onBeforeUnmount(() => list.removeEventListener('change', update));
   return matches;
 }
+
+/** Name, e-mail and phone: in step 3, for a new client written by the admin also in step 1. */
+const ContactFields = defineComponent({
+  name: 'ContactFields',
+  props: { form: Object, errors: Object, admin: Boolean },
+  emits: ['clear'],
+  setup: () => ({ t: useI18n().t }),
+  template: `
+    <label class="field">
+      <span>{{ t('reservation.nameSurname') }}</span>
+      <input id="booking-name" v-model.trim="form.name_surname" type="text" :autocomplete="admin ? 'off' : 'name'" aria-required="true"
+        :aria-invalid="!!errors.name_surname" aria-describedby="err-name" @input="$emit('clear', 'name_surname')" />
+      <small v-if="errors.name_surname" id="err-name" class="field-error">{{ t(errors.name_surname) }}</small>
+    </label>
+
+    <div class="booking-field-pair">
+      <label class="field">
+        <span>{{ t('reservation.email') }} <small v-if="admin">{{ t('reservation.optional') }}</small></span>
+        <input v-model.trim="form.email" type="email" :autocomplete="admin ? 'off' : 'email'" :aria-required="!admin"
+          :aria-invalid="!!errors.email" aria-describedby="err-email" @input="$emit('clear', 'email')" />
+        <small v-if="errors.email" id="err-email" class="field-error">{{ t(errors.email) }}</small>
+      </label>
+
+      <label class="field">
+        <span>{{ t('reservation.phone') }} <small v-if="admin">{{ t('reservation.optional') }}</small></span>
+        <input v-model.trim="form.phone" type="tel" :autocomplete="admin ? 'off' : 'tel'" :aria-required="!admin"
+          :aria-invalid="!!errors.phone" aria-describedby="err-phone" @input="$emit('clear', 'phone')" />
+        <small v-if="errors.phone" id="err-phone" class="field-error">{{ t(errors.phone) }}</small>
+      </label>
+    </div>
+  `,
+});
 
 /** What the client is booking – side card, top of step 3 and the final screen. Shows only what is already chosen. */
 const BookingSummary = defineComponent({
@@ -75,7 +107,7 @@ const BookingSummary = defineComponent({
 
 export const ReservationView = defineComponent({
   name: 'ReservationView',
-  components: { BookingSummary, ClientPicker },
+  components: { BookingSummary, ClientPicker, ContactFields, SimilarClients },
   setup() {
     const { t, locale } = useI18n();
     const router = VueRouter.useRouter();
@@ -396,7 +428,7 @@ export const ReservationView = defineComponent({
     const clients = ref([]);
     const clientsLoading = ref(false);
     const clientsFailed = ref(false);
-    const { client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient, forgetClient } = useClientChoice(form, 'booking-name');
+    const { client, clientQuery, contactOpen, clientError, requireClient, pickClient, newClient, editContact, clearClient, forgetClient } = useClientChoice(form, 'booking-name', 'booking-client');
     const contactShown = computed(() => !store.isSuperuser || contactOpen.value);
     const lastTime = computed(() => lastChoice(client.value, section('services', []), therapists.value));
     const lastTimeText = computed(() => (lastTime.value ? `${tr(lastTime.value.service.name)} · ${lastTime.value.worker}` : ''));
@@ -437,9 +469,7 @@ export const ReservationView = defineComponent({
       const errors = {};
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-      if (store.isSuperuser && !client.value) {
-        errors.client = 'client.required';
-      } else if (!form.name_surname.trim()) {
+      if (!form.name_surname.trim()) {
         errors.name_surname = 'reservation.errorNoName';
       } else if (form.name_surname.trim().length > 150) {
         errors.name_surname = 'reservation.errorNameTooLong';
@@ -488,6 +518,7 @@ export const ReservationView = defineComponent({
       if (submitting.value || reachable.value < 3) return;
 
       submitError.value = null;
+      if (store.isSuperuser && !(await requireClient(clients.value))) return;
       fieldErrors.value = validateForm();
       if (Object.keys(fieldErrors.value).length) {
         if (fieldErrors.value.note) noteOpen.value = true;
@@ -704,7 +735,7 @@ export const ReservationView = defineComponent({
       selectedDate, pickDay, slotsLoading, slotsError, timesHeight, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
       withMinutes, conflictText, dayDate, longDate, shortDate, monthName,
       form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation, doneText,
-      clients, clientsLoading, clientsFailed, loadBootstrap, client, clientQuery, contactOpen, contactShown,
+      clients, clientsLoading, clientsFailed, loadBootstrap, client, clientQuery, contactOpen, contactShown, clientError,
       pickClient, newClient, editContact, clearClient, lastTimeText, repeatLast,
     };
   },
@@ -772,9 +803,13 @@ export const ReservationView = defineComponent({
               <client-picker
                 v-if="store.isSuperuser" id="booking-client" v-model:query="clientQuery" class="booking-client" :lang="locale"
                 :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
-                :repeat="lastTimeText" :hint="t('client.later')"
+                :repeat="lastTimeText" :hint="t('client.later')" :editing="contactOpen"
                 @pick="pickClient" @create="newClient" @clear="clearClient" @repeat="repeatLast" @retry="loadBootstrap"
               />
+              <template v-if="store.isSuperuser && contactOpen">
+                <div class="booking-new-client"><contact-fields :form="form" :errors="fieldErrors" admin @clear="clearFieldError" /></div>
+                <similar-clients :clients="clients" :client="client" :contact="form" :lang="locale" @pick="pickClient" />
+              </template>
 
               <h2>{{ t('reservation.pickWorker') }}</h2>
               <div class="worker-grid" role="group" :aria-label="t('reservation.pickWorker')">
@@ -900,33 +935,13 @@ export const ReservationView = defineComponent({
               <client-picker
                 v-if="store.isSuperuser" id="booking-client" v-model:query="clientQuery" class="booking-client" :lang="locale"
                 :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
-                :error="fieldErrors.client && t(fieldErrors.client)" editable :editing="contactOpen"
+                :errors="clientError" editable :editing="contactOpen"
                 @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @retry="loadBootstrap"
               />
 
               <form id="booking-form" novalidate @submit.prevent="submitReservation()">
-                <label v-if="contactShown" class="field">
-                  <span>{{ t('reservation.nameSurname') }}</span>
-                  <input id="booking-name" v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
-                    :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
-                  <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ t(fieldErrors.name_surname) }}</small>
-                </label>
-
-                <div v-if="contactShown" class="booking-field-pair">
-                  <label class="field">
-                    <span>{{ t('reservation.email') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
-                    <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'" :aria-required="!store.isSuperuser"
-                      :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
-                    <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ t(fieldErrors.email) }}</small>
-                  </label>
-
-                  <label class="field">
-                    <span>{{ t('reservation.phone') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
-                    <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'" :aria-required="!store.isSuperuser"
-                      :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
-                    <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ t(fieldErrors.phone) }}</small>
-                  </label>
-                </div>
+                <contact-fields v-if="contactShown" :form="form" :errors="fieldErrors" :admin="store.isSuperuser" @clear="clearFieldError" />
+                <similar-clients v-if="store.isSuperuser" :clients="clients" :client="client" :contact="form" :lang="locale" @pick="pickClient" />
 
                 <button v-if="!noteOpen && !form.note" type="button" class="booking-link booking-note-toggle" aria-expanded="false" @click="openNote()">+ {{ t('reservation.addNote') }} {{ t('reservation.optional') }}</button>
                 <label v-else class="field">
