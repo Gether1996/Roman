@@ -290,7 +290,7 @@ DEFAULT_CONTENT = {
     # ------------------------------------------------------------ booking texts
     'booking': {
         'title': t('Rezervácia', 'Reservation'),
-        'subtitle': t('Vyberte terapeuta, termín a službu.', 'Pick your therapist, time, and service.'),
+        'subtitle': t('Vyberte terapeuta, službu a termín.', 'Pick your therapist, service, and time.'),
         'notice': t('', ''),
         'success_message': t('Ďakujeme! Rezervácia bola prijatá a čaká na potvrdenie. Potvrdenie vám príde e-mailom.',
                              'Thank you! Your reservation was received and is awaiting confirmation. You will receive a confirmation e-mail.'),

@@ -93,6 +93,8 @@ const router = VueRouter.createRouter({
   history: VueRouter.createWebHistory(),
   routes,
   scrollBehavior(to, from, saved) {
+    // Steps of the booking (?krok=2) always start at their top, see ReservationView.
+    if (to.path === from.path && to.path === '/reservation/') return undefined;
     if (saved) return saved;
     if (to.path !== from.path) return { top: 0 };
     return undefined;

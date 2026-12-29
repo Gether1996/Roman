@@ -3,6 +3,7 @@ import shutil
 import tempfile
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase, override_settings
@@ -10,7 +11,7 @@ from django.test import TestCase, override_settings
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.reservation import approve_token
-from viewer.models import AlreadyMadeReservation, GalleryPhoto, Reservation, SiteContentRevision, VoucherPhoto
+from viewer.models import AlreadyMadeReservation, GalleryPhoto, Reservation, SiteContentRevision, TurnedOffDay, VoucherPhoto
 
 
 def _config_copy():
@@ -116,6 +117,46 @@ class BookingTests(BaseTest):
         therapists[0]['booking_enabled'] = False
         content_store.save_section('therapists', therapists)
         self.assertEqual(self.post('/create_reservation/', self.booking()).json()['error_code'], 'WORKER_UNAVAILABLE')
+
+    def test_taken_time_asks_for_another_one(self):
+        self.assertEqual(self.post('/create_reservation/', self.booking()).status_code, 200)
+        response = self.post('/create_reservation/', self.booking(nameSurname='Eva Druhá', timeSlot='10:30', worker='Evka'))
+        self.assertEqual(response.status_code, 409)
+        data = response.json()
+        self.assertEqual(data['error_code'], 'TIME_SLOT_TAKEN')
+        self.assertEqual(data['message_sk'], 'Tento čas je už obsadený. Vyberte si prosím iný.')
+        self.assertEqual(data['message_en'], 'This time has already been taken. Please choose another one.')
+        self.assertEqual(Reservation.objects.count(), 1)
+
+    def test_free_starts_are_enough_to_tell_which_durations_fit(self):
+        # The booking page (static/vue/utils/booking.js, startsFor) offers a start T only when T, T+15 ... T+(D-30)
+        # are all in available_slots. It must agree with /check_available_durations/.
+        day = next_weekday('Monday')
+        Reservation.objects.create(name_surname='A', worker='Evka', status='Schválená', active=True,
+                                   datetime_from=datetime.combine(day, time(11)), datetime_to=datetime.combine(day, time(11, 45)))
+        TurnedOffDay.objects.create(worker='Roman', date=day, whole_day=False, time_from=time(14), time_to=time(15, 30))
+        iso = day.strftime('%Y-%m-%d')
+        slots = self.post('/check_available_slots/', {'worker': 'Roman', 'selectedDate': iso}).json()['available_slots']
+        self.assertTrue(slots)
+        for slot in slots:
+            start = datetime.strptime(slot, '%H:%M')
+            fits = [d for d in (30, 45, 60, 90, 120)
+                    if all((start + timedelta(minutes=shift)).strftime('%H:%M') in slots for shift in range(0, d - 29, 15))]
+            durations = self.post('/check_available_durations/Roman/', {'pickedDateGeneralData': iso, 'timeSlot': slot}).json()
+            self.assertEqual(fits, durations['available_durations'], slot)
+
+    def test_parallel_requests_do_not_share_the_loaded_settings(self):
+        # Another request that is just reloading the settings must not empty them under this one.
+        def other_request_is_halfway():
+            with patch('Roman.backend_funcs.system_config.config_dict', side_effect=RuntimeError):
+                with self.assertRaises(RuntimeError):
+                    self.client.get('/check_available_slots_ahead/Evka/')
+            return 2
+
+        with patch('Roman.backend_funcs.reservation.public_lead_days', side_effect=other_request_is_halfway):
+            response = self.client.get('/check_available_slots_ahead/Roman/')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['events'])
 
     def test_admin_booking_unchanged(self):
         self.client.force_login(self.admin)

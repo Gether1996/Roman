@@ -139,17 +139,23 @@ TIME_ZONE = 'UTC'
 
 ## 9. Reservation Workflow
 
-### Guest/User booking flow:
-1. User picks worker (Roman or Evka) on the reservation page.
-2. FullCalendar shows available dates via `GET /check_available_slots_ahead/<worker>/`.
-3. User picks a date → available 15-minute-increment start slots fetched via `POST /check_available_slots/`.
-4. User picks a time slot → available durations (30/45/60/90/120 min) fetched via `POST /check_available_durations/<worker>/`.
-5. User fills in name, email, phone, massage type, optional note.
-6. `POST /create_reservation/` creates the reservation with `active=False`, `status="Čaká sa schválenie"`.
-7. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link.
+### Guest/User booking flow (`static/vue/views/ReservationView.js`, 3 steps, one on the screen at a time):
+1. **Massage** – the client picks the therapist and then the service (name, price, duration come from the content section `services`).
+2. **Day and time** (`?krok=2`) – free days via `GET /check_available_slots_ahead/<worker>/`; the nearest day with room for the
+   whole service is selected automatically and its times come from `POST /check_available_slots/`. Only starts where the whole
+   service fits are shown: start `T` fits duration `D` when all of `T, T+15 … T+(D−30)` are in `available_slots`
+   (`static/vue/utils/booking.js`, kept in sync with `POST /check_available_durations/<worker>/` by a test).
+3. **Details** (`?krok=3`) – name, email, phone, optional note and consent, with a summary instead of a confirmation dialog.
+4. `POST /create_reservation/` creates the reservation with `active=False`, `status="Čaká sa schválenie"`.
+   On `409 TIME_SLOT_TAKEN` the client returns to step 2 on the same day with fresh times; the filled details stay.
+5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link.
+6. The confirmation screen (`?krok=hotovo`) replaces step 3; the choices are cleared, so Back cannot send the booking again.
+
+The step is in the address, personal data never.
 
 ### Admin booking flow:
-1. Admin fills the same form. Reservation is created with `active=True`, `status="Schválená"`.
+1. Admin uses the same page (today and a longer calendar, saved clients, no consent, email and phone optional). Reservation is
+   created with `active=True`, `status="Schválená"`.
 2. Confirmation email is sent directly to the client.
 
 ### Approval:
@@ -242,7 +248,7 @@ Hours stored as `HH:MM` strings.
 - **Bootstrap 5** for layout and components.
 - **jQuery 3.6** for DOM manipulation and AJAX.
 - **SweetAlert2** for all user-facing alerts, confirmations, and notifications.
-- **FullCalendar 6.1.9** for the reservation calendar and admin calendar view.
+- **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid).
 - **FontAwesome** (self-hosted) for icons.
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
 - JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).
@@ -324,7 +330,7 @@ Worker name is validated server-side on reservation creation (`valid_workers = [
 - Dates in Python: `date.strftime('%d.%m.%Y')` for display, `'%Y-%m-%d'` for API exchange, `'%H:%M'` for times.
 - All string literals shown to users must go through `_()` (Python) or `{% trans %}` (templates).
 - API error messages always have both `message_sk` and `message_en`.
-- Config values are always read from the DB via `reload_config(config)` / `load_config()` at the start of the function — never cached at module load time.
+- Config values are always read from the DB via `reload_config(config)` / `load_config()` at the start of the function — never cached at module load time. Prefer `load_config()`: a parser shared by the module is emptied while a parallel request reloads it.
 - `AlreadyMadeReservation` is always updated via `update_or_create` (keyed by `name_surname`).
 - Reviews: `worker` field is stored **lowercase** (`"roman"` / `"evka"`); `Reservation.worker` is **capitalized** (`"Roman"` / `"Evka"`).
 

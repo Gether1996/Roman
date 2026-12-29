@@ -2,140 +2,378 @@ const { defineComponent, ref, reactive, computed, onMounted, onBeforeUnmount, wa
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { formatDateInput, normalizeText } from '../utils/formatters.js';
+import { normalizeText } from '../utils/formatters.js';
+import {
+  addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, weekdayNames,
+} from '../utils/booking.js';
 import { store, tr, section } from '../store.js';
 
+// Booking in 3 steps, one on the screen at a time: massage -> day and time -> contact details.
 // Services, prices, therapists and pass info come from the admin panel (/sprava/sluzby).
 
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
+const PATH = '/reservation/';
+const DONE = 'hotovo';
+const WEEKS_SHOWN = 4;
+const MAX_SEARCHED_DAYS = 5;
+
+const isBookingPath = (path) => path.replace(/\/$/, '') === '/reservation';
+const stepLocation = (step) => ({ path: PATH, query: step === 1 ? {} : { krok: String(step) } });
+const phoneHref = (number) => `tel:${String(number).replace(/[^+\d]/g, '')}`;
+
+/** What the client is booking – side card, top of step 3 and the final screen. */
+const BookingSummary = defineComponent({
+  name: 'BookingSummary',
+  props: { service: Object, worker: String, date: String, slot: String, editable: Boolean },
+  emits: ['change'],
+  setup() {
+    const { t } = useI18n();
+    return { t, tr, store, longDate, addMinutes };
+  },
+  template: `
+    <dl class="booking-summary">
+      <div>
+        <dt>{{ t('reservation.stepMassage') }}</dt>
+        <dd v-if="service">
+          <strong>{{ tr(service.name) }} · {{ service.price }}</strong>
+          <span>{{ worker }}</span>
+        </dd>
+        <dd v-else class="is-empty">{{ worker || '–' }}</dd>
+        <dd v-if="editable && service" class="booking-summary-edit">
+          <button type="button" class="booking-link" :aria-label="t('reservation.change') + ': ' + t('reservation.stepMassage')" @click="$emit('change', 1)">{{ t('reservation.change') }}</button>
+        </dd>
+      </div>
+      <div>
+        <dt>{{ t('reservation.stepTerm') }}</dt>
+        <dd v-if="slot && service"><strong>{{ longDate(date, store.language) }}, {{ slot }}&nbsp;–&nbsp;{{ addMinutes(slot, service.duration) }}</strong></dd>
+        <dd v-else class="is-empty">–</dd>
+        <dd v-if="editable && slot" class="booking-summary-edit">
+          <button type="button" class="booking-link" :aria-label="t('reservation.change') + ': ' + t('reservation.stepTerm')" @click="$emit('change', 2)">{{ t('reservation.change') }}</button>
+        </dd>
+      </div>
+    </dl>
+  `,
+});
 
 export const ReservationView = defineComponent({
   name: 'ReservationView',
+  components: { BookingSummary },
   setup() {
     const { t, locale } = useI18n();
     const router = VueRouter.useRouter();
-    const loading = ref(true);
+    const route = VueRouter.useRoute();
+    const root = ref(null);
+
+    // --- Choices ----------------------------------------------------------
     const worker = ref('');
+    const selectedServiceId = ref('');
     const selectedDate = ref('');
     const selectedSlot = ref('');
-    const selectedServiceId = ref('');
-    const availableSlots = ref([]);
-    const availableDurations = ref([]);
-    const userOptions = ref([]);
-    const userSearch = ref('');
-    const userDropdownOpen = ref(false);
-    const selectedUser = ref(null);
-    const smInfoOpen = ref(false);
-    const calendarRoot = ref(null);
-    const calendarLoading = ref(false);
-    const calendarError = ref(false);
-    const slotsLoading = ref(false);
-    const slotsError = ref(false);
-    const servicesLoading = ref(false);
-    const servicesError = ref(false);
-    const submitting = ref(false);
-    const fieldErrors = ref({});
-    const errorMessage = ref('');
-    const consent = ref(false);
-    const activePassId = ref('');
-    const form = reactive({
-      name_surname: '',
-      email: '',
-      phone: '',
-      note: '',
-    });
+    // Chosen by the client (not by the automatic search): kept even when the massage changes.
+    const dayChosen = ref(false);
 
     const booking = computed(() => section('booking'));
+    const contact = computed(() => section('contact'));
     const therapists = computed(() => section('therapists', []).filter((item) => item.visible !== false || store.isSuperuser));
+    const canBook = (therapist) => therapist.booking_enabled !== false || store.isSuperuser;
+    const bookableTherapists = computed(() => therapists.value.filter(canBook));
     const currentTherapist = computed(() => section('therapists', []).find((item) => item.key === worker.value) || null);
-    const activePass = computed(() => section('passes', []).find((item) => item.id === activePassId.value && item.enabled !== false) || null);
-    const needsConsent = computed(() => !store.isSuperuser && booking.value.require_consent !== false);
+    const servicesOf = (key) => section('services', []).filter((service) => service.active !== false && (service.workers || []).includes(key));
+    const services = computed(() => servicesOf(worker.value));
+    const selectedService = computed(() => services.value.find((service) => service.id === selectedServiceId.value) || null);
+    const duration = computed(() => Number(selectedService.value?.duration || 0));
+    const withMinutes = (key) => t(key).replace('[min]', duration.value);
 
-    let calendar = null;
+    function phonesOf(key) {
+      const phones = (contact.value.phones || []).filter((phone) => phone.number);
+      const own = phones.filter((phone) => normalizeText(phone.label).includes(normalizeText(key)));
+      return own.length ? own : phones;
+    }
+
+    // --- Steps (?krok=2) --------------------------------------------------
+    const step = ref(1);
+    const result = ref(null);
+    const reachable = computed(() => {
+      if (!selectedService.value) return 1;
+      return selectedDate.value && selectedSlot.value ? 3 : 2;
+    });
+    const canContinue = computed(() => step.value < reachable.value);
+    const steps = computed(() => [t('reservation.stepMassage'), t('reservation.stepTerm'), t('reservation.stepDetails')]);
+
+    const wideQuery = window.matchMedia('(min-width: 1024px)');
+    const wide = ref(wideQuery.matches);
+    const onWideChange = (event) => { wide.value = event.matches; };
+
+    /** The address decides about the step, so Back in the browser returns one step. */
+    function syncStep() {
+      if (!isBookingPath(route.path)) return;
+      const wanted = String(route.query.krok || '1');
+      if (wanted === DONE && result.value) {
+        step.value = DONE;
+        return;
+      }
+      result.value = null;
+      const allowed = Math.min(Math.max(Math.trunc(Number(wanted)) || 1, 1), reachable.value);
+      step.value = allowed;
+      if (String(allowed) !== wanted) router.replace(stepLocation(allowed));
+    }
+
+    function goStep(target) {
+      if (submitting.value) return;
+      // Returning uses the browser history when it can. Never for a next step: after a reload
+      // the previous entry may belong to the old page and the choices would be lost.
+      const returning = target < step.value && window.history.state?.back === router.resolve(stepLocation(target)).fullPath;
+      if (returning) router.back();
+      else router.push(stepLocation(target));
+    }
+
+    // --- Step 1: therapist and massage ------------------------------------
+    function pickWorker(key) {
+      if (worker.value === key) return;
+      worker.value = key;
+      if (!selectedService.value) selectedServiceId.value = '';
+      clearTerm();
+      daysLoaded.value = false;
+      loadDays();
+    }
+
+    function chooseService(service) {
+      selectedServiceId.value = service.id;
+      if (selectedSlot.value && !starts.value.includes(selectedSlot.value)) selectedSlot.value = '';
+      goStep(2);
+    }
+
+    // --- Step 2: day and time ---------------------------------------------
+    const days = ref([]);
+    const daysLoaded = ref(false);
+    const daysLoading = ref(false);
+    const daysError = ref(false);
+    const checkedDays = ref({}); // date -> its free starts, known after asking for the times
+    const daySlots = ref([]);
+    const slotsLoading = ref(false);
+    const slotsError = ref(false);
+    const searchPaused = ref(false);
+    const conflict = ref(null);
+    const page = ref(0);
+
     // Each new choice makes older, still running requests obsolete – a late answer
     // must not overwrite the times of the therapist / day selected meanwhile.
-    let calendarRequest = 0;
+    let daysRequest = 0;
     let slotsRequest = 0;
-    let servicesRequest = 0;
+    let searchedAfter = '';
 
-    const filteredUsers = computed(() => {
-      const query = normalizeText(userSearch.value);
-      if (!query) {
-        return userOptions.value;
-      }
-      return userOptions.value.filter((option) => normalizeText(option.name_surname).includes(query));
+    const starts = computed(() => (duration.value ? startsFor(daySlots.value, duration.value) : []));
+    const startGroups = computed(() => groupStarts(starts.value));
+
+    const possibleDays = computed(() => days.value.filter((day) => mayFit(day.count, duration.value)).map((day) => day.date));
+    const openDays = computed(() => possibleDays.value.filter((date) => {
+      const known = checkedDays.value[date];
+      return !known || startsFor(known, duration.value).length > 0;
+    }));
+    const noTerm = computed(() => daysLoaded.value && !openDays.value.length);
+
+    const gridStart = computed(() => (possibleDays.value.length ? mondayOf(possibleDays.value[0]) : ''));
+    const lastPage = computed(() => (gridStart.value
+      ? Math.floor(daysBetween(gridStart.value, possibleDays.value[possibleDays.value.length - 1]) / (WEEKS_SHOWN * 7)) : 0));
+    const calendarDays = computed(() => {
+      if (!gridStart.value) return [];
+      const open = new Set(openDays.value);
+      const first = addDays(gridStart.value, page.value * WEEKS_SHOWN * 7);
+      return Array.from({ length: WEEKS_SHOWN * 7 }, (_, index) => {
+        const date = addDays(first, index);
+        return { date, number: Number(date.slice(8)), open: open.has(date) };
+      });
+    });
+    const calendarTitle = computed(() => {
+      const list = calendarDays.value;
+      if (!list.length) return '';
+      const from = monthName(list[0].date, locale.value);
+      const to = monthName(list[list.length - 1].date, locale.value);
+      return from === to ? from : `${from} – ${to}`;
     });
 
-    const availableServices = computed(() => {
-      if (!worker.value) {
-        return [];
-      }
-      return section('services', [])
-        .filter((service) => service.active !== false && (service.workers || []).includes(worker.value))
-        .filter((service) => availableDurations.value.includes(Number(service.duration)))
-        .map((service) => ({ ...service, duration: Number(service.duration), backendName: service.backend_name }));
-    });
+    function showPageOf(date) {
+      page.value = date && gridStart.value
+        ? Math.min(lastPage.value, Math.max(0, Math.floor(daysBetween(gridStart.value, date) / (WEEKS_SHOWN * 7)))) : 0;
+    }
+    watch(gridStart, () => showPageOf(selectedDate.value));
 
-    const selectedService = computed(() => availableServices.value.find((service) => service.id === selectedServiceId.value) || null);
-
-    const currentStep = computed(() => {
-      if (!worker.value) return 1;
-      if (!selectedDate.value) return 2;
-      if (!selectedSlot.value) return 3;
-      if (!selectedService.value) return 4;
-      return 5;
-    });
-
-    const stepLabels = computed(() => [
-      t('reservation.pickWorker'),
-      t('reservation.pickDate'),
-      t('reservation.pickTime'),
-      t('reservation.pickService'),
-      t('reservation.details'),
-    ]);
-
-    const slotGroups = computed(() => {
-      const hour = (slot) => Number(String(slot).split(':')[0]);
-      return [
-        { key: 'morning', slots: availableSlots.value.filter((slot) => hour(slot) < 12) },
-        { key: 'afternoon', slots: availableSlots.value.filter((slot) => hour(slot) >= 12 && hour(slot) < 17) },
-        { key: 'evening', slots: availableSlots.value.filter((slot) => hour(slot) >= 17) },
-      ].filter((group) => group.slots.length);
-    });
-
-    function resetAfterWorker() {
+    function clearTerm() {
       slotsRequest += 1;
       slotsLoading.value = false;
       slotsError.value = false;
+      searchPaused.value = false;
       selectedDate.value = '';
-      availableSlots.value = [];
-      resetAfterDate();
+      selectedSlot.value = '';
+      daySlots.value = [];
+      dayChosen.value = false;
+      conflict.value = null;
     }
 
-    function resetAfterDate() {
-      servicesRequest += 1;
-      servicesLoading.value = false;
-      servicesError.value = false;
-      selectedSlot.value = '';
-      selectedServiceId.value = '';
-      availableDurations.value = [];
-      errorMessage.value = '';
+    async function loadDays() {
+      daysRequest += 1;
+      const request = daysRequest;
+      checkedDays.value = {};
+      daysLoading.value = true;
+      daysError.value = false;
+      try {
+        const response = await fetchJSON(`/check_available_slots_ahead/${worker.value}/`);
+        if (request !== daysRequest) return;
+        days.value = (response.events || []).map((event) => ({
+          date: String(event.start).slice(0, 10),
+          count: event.extendedProps?.available_count || 0,
+        }));
+        daysLoaded.value = true;
+      } catch (error) {
+        if (request !== daysRequest) return;
+        daysError.value = true;
+      }
+      daysLoading.value = false;
+      if (daysLoaded.value && !daysError.value && step.value === 2) ensureDay();
     }
+
+    async function fetchSlots(date) {
+      const response = await fetchJSON('/check_available_slots/', {
+        method: 'POST',
+        body: JSON.stringify({ worker: worker.value, selectedDate: date }),
+      });
+      return response.available_slots || [];
+    }
+
+    function startSlotsRequest() {
+      slotsRequest += 1;
+      selectedSlot.value = '';
+      daySlots.value = [];
+      slotsLoading.value = true;
+      slotsError.value = false;
+      searchPaused.value = false;
+      return slotsRequest;
+    }
+
+    async function loadDay(date) {
+      const request = startSlotsRequest();
+      selectedDate.value = date;
+      dayChosen.value = true;
+      showPageOf(date);
+      try {
+        const slots = await fetchSlots(date);
+        if (request !== slotsRequest) return;
+        daySlots.value = slots;
+        checkedDays.value = { ...checkedDays.value, [date]: slots };
+      } catch (error) {
+        if (request !== slotsRequest) return;
+        slotsError.value = true;
+      }
+      slotsLoading.value = false;
+    }
+
+    function pickDay(date) {
+      conflict.value = null;
+      return loadDay(date);
+    }
+
+    /** Choose the nearest day with room for the whole massage: first after the given day, then before it. */
+    async function findDay(after = '') {
+      const request = startSlotsRequest();
+      const candidates = [
+        ...openDays.value.filter((date) => date > after),
+        ...openDays.value.filter((date) => date < after),
+      ];
+      searchedAfter = after;
+      selectedDate.value = '';
+      dayChosen.value = false;
+      for (const date of candidates.slice(0, MAX_SEARCHED_DAYS)) {
+        let slots;
+        try {
+          slots = await fetchSlots(date);
+        } catch (error) {
+          if (request === slotsRequest) {
+            slotsError.value = true;
+            slotsLoading.value = false;
+          }
+          return;
+        }
+        if (request !== slotsRequest) return;
+        checkedDays.value = { ...checkedDays.value, [date]: slots };
+        if (startsFor(slots, duration.value).length) {
+          daySlots.value = slots;
+          selectedDate.value = date;
+          slotsLoading.value = false;
+          showPageOf(date);
+          return;
+        }
+      }
+      slotsLoading.value = false;
+      searchPaused.value = openDays.value.length > 0;
+    }
+
+    /** Buttons that disappear after the click would drop the keyboard focus to the page start. */
+    async function keepFocus(action) {
+      await action;
+      await nextTick();
+      if (document.activeElement === document.body || !document.activeElement) {
+        root.value?.querySelector('.booking-times')?.focus({ preventScroll: true });
+      }
+    }
+
+    const findNextDay = () => { conflict.value = null; return keepFocus(findDay(selectedDate.value || searchedAfter)); };
+    const retryDays = () => keepFocus(loadDays());
+    const retrySlots = () => keepFocus(selectedDate.value ? loadDay(selectedDate.value) : findDay(searchedAfter));
+
+    /** The client always sees some times: keep a fitting or hand-picked day, otherwise find one. */
+    function ensureDay() {
+      if (selectedDate.value && (dayChosen.value || slotsLoading.value || slotsError.value || starts.value.length)) return;
+      findDay();
+    }
+
+    function openTerm() {
+      if (daysLoading.value) return;
+      if (daysLoaded.value && !daysError.value) ensureDay();
+      else loadDays();
+    }
+
+    function pickSlot(slot) {
+      selectedSlot.value = slot;
+      dayChosen.value = true;
+      conflict.value = null;
+      goStep(3);
+    }
+
+    // --- Step 3: contact details ------------------------------------------
+    const form = reactive({ name_surname: '', email: '', phone: '', note: '' });
+    const noteOpen = ref(false);
+    const consent = ref(false);
+    const needsConsent = computed(() => !store.isSuperuser && booking.value.require_consent !== false);
+    const fieldErrors = ref({});
+    const submitting = ref(false);
+    const submitError = ref(null); // answer of the server, translated when shown
+
+    const errorText = computed(() => (submitError.value
+      ? localizedBackendMessage(submitError.value, locale.value, t('reservation.failed')) : ''));
+    const conflictText = computed(() => (conflict.value
+      ? `${localizedBackendMessage(conflict.value, locale.value, t('reservation.failed'))} ${t('reservation.keptData')}` : ''));
+
+    const userOptions = ref([]);
+    const usersError = ref(false);
+    const userSearch = ref('');
+    const userDropdownOpen = ref(false);
+    const selectedUser = ref(null);
+    const filteredUsers = computed(() => {
+      const query = normalizeText(userSearch.value);
+      return query ? userOptions.value.filter((option) => normalizeText(option.name_surname).includes(query)) : userOptions.value;
+    });
 
     async function loadBootstrap() {
-      loading.value = true;
+      usersError.value = false;
       try {
         const data = await fetchJSON('/api/reservation-bootstrap/');
         userOptions.value = data.user_options || [];
-        form.name_surname = data.prefill?.name_surname || '';
-        form.email = data.prefill?.email || '';
-        form.phone = data.prefill?.phone || '';
+        // The answer may come after the client has started typing.
+        form.name_surname = form.name_surname || data.prefill?.name_surname || '';
+        form.email = form.email || data.prefill?.email || '';
+        form.phone = form.phone || data.prefill?.phone || '';
       } catch (error) {
         // Only the prefilled contact details are missing – booking still works.
-      } finally {
-        loading.value = false;
+        usersError.value = true;
       }
     }
 
@@ -156,141 +394,14 @@ export const ReservationView = defineComponent({
       form.phone = '';
     }
 
-    function onUserSearchBlur() {
-      setTimeout(() => { userDropdownOpen.value = false; }, 150);
+    function onUserFocusOut(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) userDropdownOpen.value = false;
     }
 
-    async function refreshCalendarEvents() {
-      if (!worker.value || !calendar) {
-        return;
-      }
-
-      calendarRequest += 1;
-      const request = calendarRequest;
-      calendarLoading.value = true;
-      calendarError.value = false;
-      try {
-        const response = await fetchJSON(`/check_available_slots_ahead/${worker.value}/`);
-        if (request !== calendarRequest || !calendar) return;
-        calendar.removeAllEvents();
-        const isMobile = window.innerWidth < 640;
-        const events = (response.events || []).map((event) => ({
-          ...event,
-          title: isMobile
-            ? String(event.extendedProps?.available_count || '')
-            : (locale.value === 'en' ? event.extendedProps?.title_en : event.extendedProps?.title_sk) || event.title,
-        }));
-        calendar.addEventSource(events);
-        markDisabledDays();
-      } catch (error) {
-        if (request !== calendarRequest || !calendar) return;
-        calendar.removeAllEvents();
-        markDisabledDays();
-        calendarError.value = true;
-      } finally {
-        if (request === calendarRequest) calendarLoading.value = false;
-      }
-    }
-
-    function markDisabledDays() {
-      if (!calendarRoot.value || !calendar) {
-        return;
-      }
-
-      const dayCells = calendarRoot.value.querySelectorAll('.fc-daygrid-day');
-      dayCells.forEach((cell) => {
-        const date = cell.getAttribute('data-date');
-        const hasEvent = calendar.getEvents().some((event) => {
-          const eventDate = event.startStr.split('T')[0];
-          return eventDate === date;
-        });
-
-        cell.classList.toggle('calendar-disabled-day', !hasEvent);
-      });
-    }
-
-    function markSelectedDay() {
-      if (!calendarRoot.value) return;
-      calendarRoot.value.querySelectorAll('.calendar-selected-day').forEach(el => el.classList.remove('calendar-selected-day'));
-      if (selectedDate.value) {
-        const cell = calendarRoot.value.querySelector(`[data-date="${selectedDate.value}"]`);
-        if (cell) cell.classList.add('calendar-selected-day');
-      }
-    }
-
-    function scrollToNext(refId) {
-      const el = document.getElementById(refId);
-      if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY - 116;
-      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      window.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
-    }
-
-    async function pickWorker(value) {
-      worker.value = value;
-      resetAfterWorker();
-      markSelectedDay();
-      if (calendar) {
-        await refreshCalendarEvents();
-      }
-      // DOM update for v-if="worker" section is async — watch calendarRoot handles init
+    async function openNote() {
+      noteOpen.value = true;
       await nextTick();
-      scrollToNext('res-step-date');
-    }
-
-    async function pickDate(rawDate) {
-      selectedDate.value = rawDate;
-      availableSlots.value = [];
-      resetAfterDate();
-      markSelectedDay();
-      slotsRequest += 1;
-      const request = slotsRequest;
-      slotsLoading.value = true;
-      slotsError.value = false;
-      try {
-        const response = await fetchJSON('/check_available_slots/', {
-          method: 'POST',
-          body: JSON.stringify({
-            worker: worker.value,
-            selectedDate: rawDate,
-          }),
-        });
-        if (request !== slotsRequest) return;
-        availableSlots.value = response.available_slots || [];
-      } catch (error) {
-        if (request !== slotsRequest) return;
-        slotsError.value = true;
-      }
-      slotsLoading.value = false;
-      await nextTick();
-      scrollToNext('res-step-time');
-    }
-
-    async function pickSlot(slot) {
-      selectedSlot.value = slot;
-      selectedServiceId.value = '';
-      availableDurations.value = [];
-      servicesRequest += 1;
-      const request = servicesRequest;
-      servicesLoading.value = true;
-      servicesError.value = false;
-      try {
-        const response = await fetchJSON(`/check_available_durations/${worker.value}/`, {
-          method: 'POST',
-          body: JSON.stringify({
-            pickedDateGeneralData: selectedDate.value,
-            timeSlot: slot,
-          }),
-        });
-        if (request !== servicesRequest) return;
-        availableDurations.value = response.available_durations || [];
-      } catch (error) {
-        if (request !== servicesRequest) return;
-        servicesError.value = true;
-      }
-      servicesLoading.value = false;
-      await nextTick();
-      scrollToNext('res-step-service');
+      root.value?.querySelector('#booking-note')?.focus();
     }
 
     function validateForm() {
@@ -334,60 +445,43 @@ export const ReservationView = defineComponent({
     }
 
     function focusFirstError() {
-      const el = document.querySelector('#res-step-details [aria-invalid="true"]');
+      const el = root.value?.querySelector('#booking-form [aria-invalid="true"]');
       if (!el) return;
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: 'center' });
     }
 
     async function submitReservation() {
-      if (submitting.value || !selectedService.value) return;
+      if (submitting.value || reachable.value < 3) return;
 
-      errorMessage.value = '';
+      submitError.value = null;
       fieldErrors.value = validateForm();
       if (Object.keys(fieldErrors.value).length) {
+        if (fieldErrors.value.note) noteOpen.value = true;
         await nextTick();
         focusFirstError();
         return;
       }
 
-      const summaryRows = [
-        [t('admin.date'), formatDateInput(selectedDate.value)],
-        [t('admin.time'), selectedSlot.value],
-        [t('admin.service'), `${tr(selectedService.value.name)} - ${selectedService.value.price}`],
-        [t('reservation.nameSurname'), form.name_surname],
-        ['Email', form.email || '-'],
-        [t('reservation.phone'), form.phone || '-'],
-        [t('reservation.worker'), worker.value],
-      ];
-
-      const result = await window.Swal.fire({
-        title: t('reservation.summary'),
-        html: `
-          <div class="summary-list">
-            ${summaryRows.map(([label, value]) => `<div class="summary-row"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(value)}</span></div>`).join('')}
-          </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#0f7e7a',
-      });
-
-      if (!result.isConfirmed) {
-        return;
-      }
-
       submitting.value = true;
+      const booked = {
+        service: selectedService.value,
+        worker: worker.value,
+        date: selectedDate.value,
+        slot: selectedSlot.value,
+        name: form.name_surname,
+        admin: store.isSuperuser,
+      };
+      let failure = null;
       try {
-        const response = await fetchJSON('/create_reservation/', {
+        await fetchJSON('/create_reservation/', {
           method: 'POST',
           body: JSON.stringify({
-            massageName: selectedService.value.backendName,
-            selectedDate: selectedDate.value,
-            worker: worker.value,
-            duration: selectedService.value.duration,
-            timeSlot: selectedSlot.value,
+            massageName: booked.service.backend_name,
+            selectedDate: booked.date,
+            worker: booked.worker,
+            duration: Number(booked.service.duration),
+            timeSlot: booked.slot,
             nameSurname: form.name_surname,
             email: form.email,
             phone: form.phone,
@@ -395,331 +489,309 @@ export const ReservationView = defineComponent({
             consent: needsConsent.value ? consent.value : undefined,
           }),
         });
-
-        const successText = !store.isSuperuser ? tr(booking.value.success_message) : '';
-        await window.Swal.fire({
-          icon: 'success',
-          title: localizedBackendMessage(response, store.language, t('reservation.success')),
-          text: successText || undefined,
-          confirmButtonColor: '#0f7e7a',
-        });
-
-        router.push('/');
       } catch (error) {
-        const message = localizedBackendMessage(error.data, store.language, t('reservation.failed'));
-        errorMessage.value = message;
-        await window.Swal.fire({
-          icon: 'error',
-          title: message,
-          confirmButtonColor: '#0f7e7a',
-        });
+        failure = error.data || {};
+      }
+      submitting.value = false;
+      if (!root.value) return; // the client has left the page meanwhile
+
+      if (!failure) {
+        finishBooking(booked);
+      } else if (failure.error_code === 'TIME_SLOT_TAKEN') {
         // Somebody was faster – offer the current free times, keep the filled form.
-        if (error.data?.error_code === 'TIME_SLOT_TAKEN') {
-          refreshCalendarEvents();
-          await pickDate(selectedDate.value);
-        }
-      } finally {
-        submitting.value = false;
-      }
-    }
-
-    function initializeCalendar() {
-      if (!calendarRoot.value) {
-        return;
-      }
-
-      calendar = new window.FullCalendar.Calendar(calendarRoot.value, {
-        initialView: 'dayGridMonth',
-        firstDay: 1,
-        locale: store.language === 'sk' ? 'sk' : 'en',
-        height: 'auto',
-        // Free days can be reached and chosen with the keyboard (Tab + Enter).
-        eventInteractive: true,
-        eventDidMount: (info) => {
-          const { title_sk: titleSk, title_en: titleEn } = info.event.extendedProps;
-          const title = (store.language === 'en' ? titleEn : titleSk) || info.event.title;
-          info.el.setAttribute('aria-label', `${formatDateInput(info.event.startStr)}: ${title}`);
-        },
-        // Re-apply the disabled/selected day styling whenever the visible range
-        // changes (e.g. navigating to the next month), not only when events load.
-        datesSet: () => {
-          markDisabledDays();
-          markSelectedDay();
-        },
-        dateClick: async (info) => {
-          const clickedDate = new Date(info.dateStr);
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          if (clickedDate < today) {
-            return;
-          }
-
-          const hasEvent = calendar.getEvents().some((event) => event.startStr.split('T')[0] === info.dateStr);
-          if (!hasEvent) {
-            return;
-          }
-
-          await pickDate(info.dateStr);
-        },
-        eventClick: async (info) => {
-          const rawDate = info.event.startStr.split('T')[0];
-          await pickDate(rawDate);
-        },
-      });
-
-      calendar.render();
-    }
-
-    watch(() => store.language, async (language) => {
-      if (calendar) {
-        calendar.setOption('locale', language);
-        await refreshCalendarEvents();
-      }
-    });
-
-    // C1 FIX: Watch the calendarRoot ref — FullCalendar initializes as soon as the
-    // DOM element actually mounts (after v-if="worker" renders), not before.
-    watch(calendarRoot, (el) => {
-      if (el && !calendar) {
-        initializeCalendar();
-        refreshCalendarEvents();
-      }
-    });
-
-    onMounted(async () => {
-      await loadBootstrap();
-    });
-
-    onBeforeUnmount(() => {
-      if (calendar) {
-        calendar.destroy();
-        calendar = null;
-      }
-    });
-
-    function chooseService(service) {
-      selectedServiceId.value = service.id;
-      if (service.pass_id && section('passes', []).some((item) => item.id === service.pass_id && item.enabled !== false)) {
-        activePassId.value = service.pass_id;
-        smInfoOpen.value = true;
+        conflict.value = failure;
+        loadDays();
+        loadDay(booked.date);
+        goStep(2);
       } else {
-        nextTick(() => scrollToNext('res-step-details'));
+        submitError.value = failure;
       }
+    }
+
+    /** The choices are cleared, so Back in the browser cannot send the same booking again. */
+    function finishBooking(booked) {
+      clearTerm();
+      selectedServiceId.value = '';
+      daysLoaded.value = false;
+      form.note = '';
+      noteOpen.value = false;
+      consent.value = false;
+      if (booked.admin) clearSelectedUser();
+      result.value = booked;
+      router.replace(stepLocation(DONE));
+    }
+
+    // --- Pass (permanentka) price list ------------------------------------
+    const activePassId = ref('');
+    const passOf = (service) => section('passes', []).find((item) => item.id === service.pass_id && item.enabled !== false) || null;
+    const activePass = computed(() => section('passes', []).find((item) => item.id === activePassId.value && item.enabled !== false) || null);
+    let passOpener = null;
+
+    async function openPass(service, event) {
+      passOpener = event.currentTarget;
+      activePassId.value = service.pass_id;
+      await nextTick();
+      document.querySelector('.sm-info-card .modal-close')?.focus();
     }
 
     function closePass() {
-      smInfoOpen.value = false;
-      nextTick(() => scrollToNext('res-step-details'));
+      activePassId.value = '';
+      passOpener?.focus();
     }
 
+    function keepFocusInPass(event) {
+      const controls = event.currentTarget.querySelectorAll('button');
+      const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+      if (document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
+    }
+
+    // Signing in during the booking: fill in the contact details, the admin gets a longer calendar.
+    watch(() => store.isAuthenticated, () => {
+      loadBootstrap();
+      if (worker.value && store.isSuperuser) loadDays();
+    });
+
+    // --- Page -------------------------------------------------------------
+    // CSS needs to know about the booking outside this component: the menu scrolls away
+    // on mobile and the cookie notice must not cover the bar with the price.
+    const htmlClasses = document.documentElement.classList;
+    const inProgress = computed(() => step.value !== 1 || !!selectedService.value);
+    watch(inProgress, (value) => htmlClasses.toggle('booking-active', value), { immediate: true });
+    watch(() => [route.path, route.query.krok], syncStep, { immediate: true });
+
+    /** Every step starts at its top with the focus on its heading. */
+    watch(step, async (now) => {
+      if (now === 2) openTerm();
+      await nextTick();
+      if (!root.value) return;
+      const compact = !wide.value && (now === 2 || now === 3);
+      window.scrollTo({ top: compact ? root.value.getBoundingClientRect().top + window.scrollY : 0, behavior: 'instant' });
+      root.value.querySelector('.booking-title')?.focus({ preventScroll: true });
+    });
+
+    onMounted(() => {
+      htmlClasses.add('booking-open');
+      wideQuery.addEventListener('change', onWideChange);
+      if (bookableTherapists.value.length === 1) pickWorker(bookableTherapists.value[0].key);
+      loadBootstrap();
+    });
+
+    onBeforeUnmount(() => {
+      htmlClasses.remove('booking-open', 'booking-active');
+      wideQuery.removeEventListener('change', onWideChange);
+    });
+
     return {
-      store,
-      tr,
-      booking,
-      therapists,
-      currentTherapist,
-      activePass,
-      needsConsent,
-      consent,
-      chooseService,
-      closePass,
-      loading,
-      worker,
-      selectedDate,
-      selectedSlot,
-      selectedServiceId,
-      availableSlots,
-      slotGroups,
-      slotsLoading,
-      slotsError,
-      availableServices,
-      servicesLoading,
-      servicesError,
-      userOptions,
-      userSearch,
-      filteredUsers,
-      userDropdownOpen,
-      selectedUser,
-      smInfoOpen,
-      form,
-      errorMessage,
-      fieldErrors,
-      clearFieldError,
-      submitting,
-      currentStep,
-      stepLabels,
-      calendarRoot,
-      calendarLoading,
-      calendarError,
-      refreshCalendarEvents,
-      pickWorker,
-      pickDate,
-      pickSlot,
-      markSelectedDay,
-      scrollToNext,
-      fillUser,
-      clearSelectedUser,
-      onUserSearchBlur,
-      submitReservation,
-      t,
-      locale,
+      t, locale, tr, store, root, wide, booking, contact, phonesOf, phoneHref, DONE,
+      step, steps, reachable, canContinue, goStep, result,
+      therapists, bookableTherapists, currentTherapist, canBook, worker, pickWorker,
+      services, selectedServiceId, selectedService, chooseService, passOf, activePass, openPass, closePass, keepFocusInPass,
+      daysLoaded, daysLoading, daysError, retryDays, noTerm, calendarDays, calendarTitle, page, lastPage, weekdayNames,
+      selectedDate, pickDay, slotsLoading, slotsError, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
+      withMinutes, conflictText, longDate, shortDate, monthName,
+      form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation,
+      userOptions, usersError, loadBootstrap, userSearch, filteredUsers, userDropdownOpen, selectedUser, fillUser, clearSelectedUser, onUserFocusOut,
     };
   },
   template: `
-    <section class="page-section">
-      <div class="container-shell reservation-shell">
-        <div class="reservation-header">
-          <h1>{{ tr(booking.title) || t('reservation.title') }}</h1>
-          <p>{{ tr(booking.subtitle) || t('reservation.subtitle') }}</p>
-        </div>
-        <div v-if="tr(booking.notice)" class="booking-notice" role="status">
-          <i class="fa-solid fa-circle-info"></i>
-          <span>{{ tr(booking.notice) }}</span>
-        </div>
+    <section ref="root" class="booking" :class="'booking-step-' + step">
+      <div class="container-shell booking-shell">
 
-        <div v-if="loading" class="glass-panel centered-copy">{{ t('common.loading') }}</div>
+        <!-- After sending -->
+        <div v-if="step === DONE" class="booking-done">
+          <span class="booking-done-icon"><i class="fa-solid" :class="result.admin ? 'fa-check' : 'fa-hourglass-half'"></i></span>
+          <h1 class="booking-title" tabindex="-1">{{ result.admin ? t('reservation.doneCreated') : t('reservation.donePending') }}</h1>
+          <p v-if="!result.admin">{{ tr(booking.success_message) }}</p>
+          <p v-else>{{ result.name }}</p>
+          <booking-summary :service="result.service" :worker="result.worker" :date="result.date" :slot="result.slot" />
+          <template v-if="!result.admin">
+            <p v-if="contact.address" class="booking-done-place">
+              <i class="fa-solid fa-location-dot"></i>
+              <a v-if="contact.maps_url" :href="contact.maps_url" target="_blank" rel="noopener" class="booking-link">{{ contact.address }}<template v-if="contact.city">, {{ contact.city }}</template></a>
+              <span v-else>{{ contact.address }}<template v-if="contact.city">, {{ contact.city }}</template></span>
+            </p>
+            <p v-if="phonesOf(result.worker).length" class="booking-done-place">
+              <i class="fa-solid fa-phone"></i>
+              <span>{{ t('reservation.needChange') }}
+                <a v-for="phone in phonesOf(result.worker)" :key="phone.number" :href="phoneHref(phone.number)" class="booking-link">{{ phone.number }}</a>
+              </span>
+            </p>
+          </template>
+          <div class="booking-done-actions">
+            <template v-if="result.admin">
+              <router-link to="/reservation/" class="btn btn-primary-strong">{{ t('reservation.another') }}</router-link>
+              <router-link to="/all_reservations/" class="btn btn-secondary-soft">{{ t('admin.reservationsTitle') }}</router-link>
+            </template>
+            <template v-else>
+              <router-link to="/" class="btn btn-primary-strong">{{ t('reservation.backHome') }}</router-link>
+              <router-link v-if="store.isAuthenticated" to="/profile/" class="btn btn-secondary-soft">{{ t('profile.title') }}</router-link>
+            </template>
+          </div>
+        </div>
 
         <template v-else>
-          <div class="step-progress">
-            <div
-              v-for="step in 5"
-              :key="step"
-              class="step-pip"
-              :class="{ active: currentStep >= step, done: currentStep > step }"
-            >
-              <span class="step-pip-dot"></span>
-              <span class="step-pip-label">{{ stepLabels[step - 1] }}</span>
-            </div>
-          </div>
+          <nav class="booking-progress" :aria-label="t('reservation.progress')">
+            <button v-if="step > 1" type="button" class="booking-back" :disabled="submitting" @click="goStep(step - 1)">
+              <i class="fa-solid fa-chevron-left"></i> {{ t('reservation.back') }}
+            </button>
+            <ol>
+              <li v-for="(label, index) in steps" :key="index" :class="{ done: index + 1 < step, current: index + 1 === step }">
+                <button v-if="index + 1 !== step && index + 1 <= reachable" type="button" :disabled="submitting" @click="goStep(index + 1)">{{ label }}</button>
+                <span v-else :aria-current="index + 1 === step ? 'step' : undefined">{{ label }}</span>
+              </li>
+            </ol>
+          </nav>
 
-          <p class="step-current" aria-live="polite">
-            <strong>{{ t('reservation.step') }} {{ currentStep }}/5</strong> {{ stepLabels[currentStep - 1] }}
-          </p>
+          <div class="booking-layout">
+            <!-- Step 1: therapist and massage -->
+            <div v-if="step === 1" key="1" class="booking-panel">
+              <header class="booking-intro">
+                <h1 class="booking-title" tabindex="-1">{{ tr(booking.title) || t('reservation.title') }}</h1>
+                <p>{{ tr(booking.subtitle) || t('reservation.subtitle') }}</p>
+              </header>
+              <div v-if="tr(booking.notice)" class="booking-notice" role="status">
+                <i class="fa-solid fa-circle-info"></i>
+                <span>{{ tr(booking.notice) }}</span>
+              </div>
 
-          <div class="reservation-column">
-            <article class="glass-panel reservation-stage">
               <h2>{{ t('reservation.pickWorker') }}</h2>
-              <div class="worker-grid">
+              <div class="worker-grid" role="group" :aria-label="t('reservation.pickWorker')">
                 <button
                   v-for="therapist in therapists"
                   :key="therapist.key"
                   type="button"
                   class="worker-card"
+                  :class="{ active: worker === therapist.key }"
                   :aria-pressed="worker === therapist.key"
-                  :class="{ active: worker === therapist.key, disabled: therapist.booking_enabled === false && !store.isSuperuser }"
-                  :disabled="therapist.booking_enabled === false && !store.isSuperuser"
+                  :disabled="!canBook(therapist)"
                   @click="pickWorker(therapist.key)"
                 >
-                  <img :src="therapist.photo_small || therapist.photo" :alt="therapist.key" />
-                  <strong>{{ therapist.key }}</strong>
-                  <small v-if="therapist.booking_enabled === false" class="worker-card-note">
-                    {{ locale === 'en' ? 'Online booking unavailable' : 'Online rezervácia nedostupná' }}
-                  </small>
+                  <img :src="therapist.photo_small || therapist.photo" alt="" width="56" height="56" />
+                  <span>
+                    <strong>{{ therapist.key }}</strong>
+                    <small v-if="therapist.booking_enabled === false">{{ t('reservation.workerOff') }}</small>
+                  </span>
                 </button>
               </div>
               <p v-if="currentTherapist && tr(currentTherapist.booking_note)" class="booking-notice booking-notice-inline">
                 <i class="fa-solid fa-circle-info"></i> <span>{{ tr(currentTherapist.booking_note) }}</span>
               </p>
-            </article>
+              <p v-if="!bookableTherapists.length" class="booking-calls">
+                <a v-for="phone in phonesOf('')" :key="phone.number" :href="phoneHref(phone.number)" class="btn btn-secondary-soft"><i class="fa-solid fa-phone"></i> {{ phone.label }} {{ phone.number }}</a>
+              </p>
 
-            <article class="glass-panel reservation-stage" v-if="worker" id="res-step-date">
-              <h2>{{ t('reservation.pickDate') }}</h2>
-              <div class="booking-calendar-wrap" :class="{ loading: calendarLoading }">
-                <div ref="calendarRoot" class="calendar-shell booking-calendar"></div>
-                <div v-if="calendarLoading" class="calendar-loading-overlay" aria-live="polite" aria-busy="true">
-                  <div class="calendar-loading-box">
-                    <span class="calendar-spinner"></span>
-                    <strong>{{ t('common.loading') }}</strong>
-                    <span>{{ locale === 'sk' ? 'Načítavajú sa voľné termíny...' : 'Loading available dates...' }}</span>
-                  </div>
+              <template v-if="worker">
+                <h2>{{ t('reservation.pickService') }}</h2>
+                <ul class="service-list">
+                  <li v-for="service in services" :key="service.id">
+                    <button type="button" class="service-card" :class="{ active: selectedServiceId === service.id }"
+                      :aria-pressed="selectedServiceId === service.id" @click="chooseService(service)">
+                      <strong>{{ tr(service.name) }}</strong>
+                      <span>{{ service.price }}</span>
+                    </button>
+                    <button v-if="passOf(service)" type="button" class="booking-link" aria-haspopup="dialog" @click="openPass(service, $event)">{{ t('reservation.passPrices') }}</button>
+                  </li>
+                </ul>
+              </template>
+            </div>
+
+            <!-- Step 2: day and time -->
+            <div v-else-if="step === 2" key="2" class="booking-panel">
+              <h1 class="booking-title" tabindex="-1">{{ t('reservation.pickTerm') }}</h1>
+              <p v-if="conflictText" class="stage-error" role="alert">{{ conflictText }}</p>
+
+              <div v-if="daysError" class="stage-error" role="alert">
+                <p>{{ t('reservation.loadFailed') }}</p>
+                <button type="button" class="btn btn-secondary-soft" @click="retryDays()">{{ t('reservation.retry') }}</button>
+              </div>
+              <div v-else-if="!daysLoaded" class="stage-loading booking-calendar-loading" role="status">
+                <span class="calendar-spinner"></span> {{ t('reservation.loadingDays') }}
+              </div>
+
+              <div v-else-if="noTerm" class="booking-empty booking-times" tabindex="-1" role="status">
+                <p>{{ withMinutes('reservation.noTerm') }}</p>
+                <div class="booking-calls">
+                  <a v-for="phone in phonesOf(worker)" :key="phone.number" :href="phoneHref(phone.number)" class="btn btn-primary-strong"><i class="fa-solid fa-phone"></i> {{ phone.number }}</a>
+                  <button type="button" class="btn btn-secondary-soft" @click="goStep(1)">{{ bookableTherapists.length > 1 ? t('reservation.otherWorker') : t('reservation.otherService') }}</button>
                 </div>
               </div>
-              <div v-if="calendarError" class="stage-error" role="alert">
-                <p>{{ t('reservation.loadFailed') }}</p>
-                <button type="button" class="btn btn-secondary-soft" @click="refreshCalendarEvents()">{{ t('reservation.retry') }}</button>
-              </div>
-              <p v-else class="calendar-hint">{{ t('reservation.calendarHint') }}</p>
-              <div v-if="selectedDate" class="selection-pill">{{ formatDateInput(selectedDate) }}</div>
-            </article>
 
-            <article class="glass-panel reservation-stage" v-if="selectedDate" id="res-step-time">
-              <h2>{{ t('reservation.pickTime') }}</h2>
-              <div v-if="slotsLoading" class="stage-loading" role="status">
-                <span class="calendar-spinner"></span> {{ t('reservation.loadingSlots') }}
-              </div>
-              <div v-else-if="slotsError" class="stage-error" role="alert">
-                <p>{{ t('reservation.loadFailed') }}</p>
-                <button type="button" class="btn btn-secondary-soft" @click="pickDate(selectedDate)">{{ t('reservation.retry') }}</button>
-              </div>
-              <template v-else-if="slotGroups.length">
-                <div v-for="group in slotGroups" :key="group.key" class="slot-group" role="group" :aria-label="t('reservation.' + group.key)">
-                  <h3>{{ t('reservation.' + group.key) }}</h3>
-                  <div class="slot-grid">
-                    <button
-                      v-for="slot in group.slots"
-                      :key="slot"
-                      type="button"
-                      class="slot-button"
-                      :class="{ active: selectedSlot === slot }"
-                      :aria-pressed="selectedSlot === slot"
-                      @click="pickSlot(slot)"
-                    >
-                      {{ slot }}
-                    </button>
+              <template v-else>
+                <div class="day-head">
+                  <button type="button" :disabled="page === 0" :aria-label="t('reservation.prevWeeks')" @click="page -= 1"><i class="fa-solid fa-chevron-left"></i></button>
+                  <strong aria-live="polite">{{ calendarTitle }}</strong>
+                  <button type="button" :disabled="page >= lastPage" :aria-label="t('reservation.nextWeeks')" @click="page += 1"><i class="fa-solid fa-chevron-right"></i></button>
+                </div>
+                <div class="day-grid" role="group" :aria-label="t('reservation.pickDate')">
+                  <span v-for="name in weekdayNames(locale)" :key="name" class="day-name" aria-hidden="true">{{ name }}</span>
+                  <button
+                    v-for="day in calendarDays"
+                    :key="day.date"
+                    type="button"
+                    class="day-button"
+                    :class="{ open: day.open, active: day.date === selectedDate }"
+                    :disabled="!day.open && day.date !== selectedDate"
+                    :aria-pressed="day.date === selectedDate"
+                    :aria-label="longDate(day.date, locale)"
+                    @click="pickDay(day.date)"
+                  >{{ day.number }}<small v-if="day.number === 1">{{ monthName(day.date, locale, 'short') }}</small></button>
+                </div>
+
+                <div class="booking-times" tabindex="-1">
+                  <h2 v-if="selectedDate" aria-live="polite">{{ longDate(selectedDate, locale) }}</h2>
+                  <div v-if="slotsLoading" class="stage-loading" role="status">
+                    <span class="calendar-spinner"></span> {{ selectedDate ? t('reservation.loadingSlots') : t('reservation.searchingDay') }}
                   </div>
+                  <div v-else-if="slotsError" class="stage-error" role="alert">
+                    <p>{{ t('reservation.loadFailed') }}</p>
+                    <button type="button" class="btn btn-secondary-soft" @click="retrySlots()">{{ t('reservation.retry') }}</button>
+                  </div>
+                  <div v-else-if="searchPaused || !starts.length" class="booking-empty" role="status">
+                    <p>{{ withMinutes(searchPaused ? 'reservation.searchPaused' : 'reservation.dayTooShort') }}</p>
+                    <button type="button" class="btn btn-secondary-soft" @click="findNextDay()">{{ searchPaused ? t('reservation.searchMore') : t('reservation.findDay') }}</button>
+                  </div>
+                  <template v-else>
+                    <div v-for="group in startGroups" :key="group.key" class="slot-group" role="group" :aria-label="t('reservation.' + group.key)">
+                      <h3>{{ t('reservation.' + group.key) }}</h3>
+                      <div class="slot-grid">
+                        <template v-for="(slot, index) in group.cells" :key="index">
+                          <button v-if="slot" type="button" class="slot-button" :class="{ active: selectedSlot === slot }"
+                            :aria-pressed="selectedSlot === slot" @click="pickSlot(slot)">{{ slot }}</button>
+                          <span v-else></span>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
                 </div>
               </template>
-              <p v-else class="centered-copy">{{ t('reservation.noSlots') }}</p>
-            </article>
+            </div>
 
-            <article class="glass-panel reservation-stage" v-if="selectedSlot" id="res-step-service">
-              <h2>{{ t('reservation.pickService') }}</h2>
-              <div v-if="servicesLoading" class="stage-loading" role="status">
-                <span class="calendar-spinner"></span> {{ t('reservation.loadingServices') }}
-              </div>
-              <div v-else-if="servicesError" class="stage-error" role="alert">
-                <p>{{ t('reservation.loadFailed') }}</p>
-                <button type="button" class="btn btn-secondary-soft" @click="pickSlot(selectedSlot)">{{ t('reservation.retry') }}</button>
-              </div>
-              <p v-else-if="!availableServices.length" class="centered-copy">{{ t('reservation.noServices') }}</p>
-              <div v-else class="service-grid">
-                <button
-                  v-for="service in availableServices"
-                  :key="service.id"
-                  type="button"
-                  class="service-card"
-                  :class="{ active: selectedServiceId === service.id }"
-                  :aria-pressed="selectedServiceId === service.id"
-                  @click="chooseService(service)"
-                >
-                  <strong>{{ tr(service.name) }}</strong>
-                  <span>{{ service.price }}</span>
-                </button>
-              </div>
-            </article>
-
-            <article class="glass-panel reservation-stage" v-if="currentStep === 5" id="res-step-details">
-              <h2>{{ t('reservation.details') }}</h2>
+            <!-- Step 3: contact details -->
+            <div v-else key="3" class="booking-panel">
+              <h1 class="booking-title" tabindex="-1">{{ store.isSuperuser ? t('reservation.clientDetails') : t('reservation.details') }}</h1>
+              <booking-summary v-if="!wide" :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" editable @change="goStep" />
 
               <div v-if="store.isSuperuser" class="admin-customer-picker">
-                <span class="field-label">{{ t('reservation.selectSavedPerson') }}</span>
-
-                <!-- Selected chip -->
+                <label class="field-label" for="booking-client">{{ t('reservation.selectSavedPerson') }}</label>
                 <div v-if="selectedUser" class="user-selected-chip">
                   <span>{{ selectedUser.name_surname }}</span>
                   <button type="button" class="user-chip-clear" @click="clearSelectedUser()" :aria-label="t('reservation.clearSelection')">&#x2715;</button>
                 </div>
-
-                <!-- Dropdown search (shown when no user selected) -->
-                <div v-else class="user-search-wrap">
+                <div v-else-if="usersError" class="stage-error" role="alert">
+                  <p>{{ t('reservation.loadFailed') }}</p>
+                  <button type="button" class="btn btn-secondary-soft" @click="loadBootstrap()">{{ t('reservation.retry') }}</button>
+                </div>
+                <div v-else class="user-search-wrap" @focusout="onUserFocusOut" @keydown.esc="userDropdownOpen = false">
                   <input
+                    id="booking-client"
                     v-model.trim="userSearch"
                     type="text"
                     :placeholder="t('common.search')"
                     autocomplete="off"
                     @focus="userDropdownOpen = true"
                     @input="userDropdownOpen = true"
-                    @blur="onUserSearchBlur()"
                   />
                   <div v-if="userDropdownOpen" class="user-dropdown">
                     <button
@@ -727,75 +799,99 @@ export const ReservationView = defineComponent({
                       :key="option.id"
                       type="button"
                       class="user-dropdown-item"
-                      @mousedown.prevent="fillUser(option)"
+                      @mousedown.prevent
+                      @click="fillUser(option)"
                     >{{ option.name_surname }}</button>
-                    <div v-if="userSearch && !filteredUsers.length" class="user-dropdown-empty">
-                      {{ t('reservation.noResults') }}
-                    </div>
+                    <div v-if="!filteredUsers.length" class="user-dropdown-empty">{{ t('reservation.noResults') }}</div>
                   </div>
                 </div>
               </div>
 
-              <form novalidate @submit.prevent="submitReservation()">
-              <label class="field">
-                <span>{{ t('reservation.nameSurname') }}*</span>
-                <input v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'"
-                  :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
-                <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
-              </label>
+              <form id="booking-form" novalidate @submit.prevent="submitReservation()">
+                <label class="field">
+                  <span>{{ t('reservation.nameSurname') }}*</span>
+                  <input v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
+                    :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
+                  <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
+                </label>
 
-              <label class="field">
-                <span>Email<span v-if="!store.isSuperuser">*</span></span>
-                <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'"
-                  :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
-                <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ fieldErrors.email }}</small>
-              </label>
+                <div class="booking-field-pair">
+                  <label class="field">
+                    <span>Email{{ store.isSuperuser ? '' : '*' }}</span>
+                    <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'" :aria-required="!store.isSuperuser"
+                      :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
+                    <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ fieldErrors.email }}</small>
+                  </label>
 
-              <label class="field">
-                <span>{{ t('reservation.phone') }}<span v-if="!store.isSuperuser">*</span></span>
-                <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'"
-                  :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
-                <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ fieldErrors.phone }}</small>
-              </label>
+                  <label class="field">
+                    <span>{{ t('reservation.phone') }}{{ store.isSuperuser ? '' : '*' }}</span>
+                    <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'" :aria-required="!store.isSuperuser"
+                      :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
+                    <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ fieldErrors.phone }}</small>
+                  </label>
+                </div>
 
-              <label class="field">
-                <span>{{ t('reservation.note') }}</span>
-                <textarea v-model.trim="form.note" rows="3"
-                  :aria-invalid="!!fieldErrors.note" aria-describedby="err-note" @input="clearFieldError('note')"></textarea>
-                <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ fieldErrors.note }}</small>
-                <small class="field-count">{{ form.note.length }}/200</small>
-              </label>
+                <button v-if="!noteOpen && !form.note" type="button" class="booking-link booking-note-toggle" aria-expanded="false" @click="openNote()">+ {{ t('reservation.addNote') }}</button>
+                <label v-else class="field">
+                  <span>{{ t('reservation.note') }}</span>
+                  <textarea id="booking-note" v-model.trim="form.note" rows="3"
+                    :aria-invalid="!!fieldErrors.note" aria-describedby="err-note" @input="clearFieldError('note')"></textarea>
+                  <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ fieldErrors.note }}</small>
+                  <small class="field-count">{{ form.note.length }}/200</small>
+                </label>
 
-              <label v-if="needsConsent" class="consent-check">
-                <input type="checkbox" v-model="consent" :aria-invalid="!!fieldErrors.consent" aria-describedby="err-consent" @change="clearFieldError('consent')" />
-                <span v-if="locale === 'en'">
-                  I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms and booking conditions</router-link>
-                  and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.*
-                </span>
-                <span v-else>
-                  Súhlasím s <router-link to="/obchodne-podmienky/" target="_blank">obchodnými a rezervačnými podmienkami</router-link>
-                  a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.*
-                </span>
-              </label>
+                <label v-if="needsConsent" class="consent-check">
+                  <input type="checkbox" v-model="consent" aria-required="true" :aria-invalid="!!fieldErrors.consent" aria-describedby="err-consent" @change="clearFieldError('consent')" />
+                  <span v-if="locale === 'en'">
+                    I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms and booking conditions</router-link>
+                    and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.*
+                  </span>
+                  <span v-else>
+                    Súhlasím s <router-link to="/obchodne-podmienky/" target="_blank">obchodnými a rezervačnými podmienkami</router-link>
+                    a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.*
+                  </span>
+                </label>
+                <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
 
-              <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
-
-              <p class="form-helper">{{ t('reservation.formHint') }}</p>
-              <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
-
-              <button type="submit" class="btn btn-primary-strong wide-button booking-submit" :disabled="submitting">
-                {{ submitting ? t('reservation.sending') : t('reservation.finish') }}
-              </button>
+                <p class="form-helper">{{ t('reservation.formHint') }}</p>
+                <template v-if="wide">
+                  <p v-if="errorText" class="form-error" role="alert">{{ errorText }}</p>
+                  <button type="submit" class="btn btn-primary-strong booking-submit" :disabled="submitting">
+                    {{ submitting ? t('reservation.sending') : (store.isSuperuser ? t('reservation.create') : t('reservation.send')) }}
+                  </button>
+                </template>
               </form>
-            </article>
+            </div>
+
+            <aside v-if="wide" class="booking-aside glass-panel" :aria-label="t('reservation.summaryTitle')">
+              <h2>{{ t('reservation.summaryTitle') }}</h2>
+              <booking-summary :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" editable @change="goStep" />
+              <button v-if="canContinue" type="button" class="btn btn-primary-strong wide-button" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
+            </aside>
           </div>
         </template>
       </div>
+
+      <!-- Mobile and tablet: what is being booked, for how much, and the only main button -->
+      <div v-if="!wide && step !== DONE && selectedService" class="booking-bar">
+        <div class="container-shell" :class="{ stacked: step === 3 }">
+          <p v-if="step === 3 && errorText" class="form-error" role="alert">{{ errorText }}</p>
+          <p class="booking-bar-text">
+            <strong>{{ tr(selectedService.name) }} · {{ selectedService.price }}</strong>
+            <span v-if="selectedSlot">{{ worker }} · {{ shortDate(selectedDate, locale) }} {{ t('reservation.at') }} {{ selectedSlot }}</span>
+            <span v-else>{{ worker }} · {{ t('reservation.pickTermShort') }}</span>
+          </p>
+          <button v-if="step === 3" type="submit" form="booking-form" class="btn btn-primary-strong booking-submit" :disabled="submitting">
+            {{ submitting ? t('reservation.sending') : (store.isSuperuser ? t('reservation.create') : t('reservation.send')) }}
+          </button>
+          <button v-else-if="canContinue" type="button" class="btn btn-primary-strong" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
+        </div>
+      </div>
     </section>
 
-    <!-- Pass (permanentka) info modal – content from the admin panel -->
-    <div v-if="smInfoOpen && activePass" class="modal-shell" @click.self="closePass()">
-      <div class="modal-card sm-info-card">
+    <!-- Pass (permanentka) price list – content from the admin panel -->
+    <div v-if="activePass" class="modal-shell" @click.self="closePass()" @keydown.esc="closePass()" @keydown.tab="keepFocusInPass">
+      <div class="modal-card sm-info-card" role="dialog" aria-modal="true" aria-labelledby="pass-title">
         <button type="button" class="modal-close" @click="closePass()" :aria-label="t('common.close')">
           <i class="fa-solid fa-xmark"></i>
         </button>
@@ -804,7 +900,7 @@ export const ReservationView = defineComponent({
           <i class="fa-solid" :class="activePass.icon || 'fa-ticket'"></i>
         </div>
 
-        <h2 class="sm-info-title">{{ tr(activePass.title) }}</h2>
+        <h2 id="pass-title" class="sm-info-title">{{ tr(activePass.title) }}</h2>
         <p v-if="tr(activePass.subtitle)" class="sm-info-sub">{{ tr(activePass.subtitle) }}</p>
 
         <span class="sm-info-badge">{{ locale === 'en' ? 'PRICE LIST' : 'CENNÍK' }}</span>
@@ -826,7 +922,4 @@ export const ReservationView = defineComponent({
       </div>
     </div>
   `,
-  methods: {
-    formatDateInput,
-  },
 });

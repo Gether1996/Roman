@@ -6,11 +6,10 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 from django.utils.translation import gettext_lazy as _
-import configparser
 from django.core.mail import EmailMultiAlternatives, send_mail
 from django.template.loader import render_to_string
 from django.core import signing
-from Roman.backend_funcs.system_config import load_config, reload_config
+from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import change, diff_dicts, diff_snapshots, log_change, reservation_label, reservation_snapshot, RESERVATION_FIELDS, SECTION_LABELS, config_label
 
 from Roman.backend_funcs.content import booking_enabled, find_service, get_section, notification_email, salon_location
@@ -43,8 +42,6 @@ def slot_blocking_reservations(**filters):
     for either therapist blocks the slot. Pass only date/time filters.
     """
     return Reservation.objects.filter(**filters).exclude(status__in=CANCELLED_STATUSES)
-
-config = configparser.ConfigParser()
 
 
 def _settings_int(key, default, minimum=0, maximum=10000):
@@ -424,12 +421,12 @@ def create_reservation(request):
             return JsonResponse({
                 'status': 'error',
                 'error_code': 'TIME_SLOT_TAKEN',
-                'message_sk': 'Tento časový slot už nie je dostupný. Prosím, obnovte stránku a vyberte iný čas.',
-                'message_en': 'This time slot is no longer available. Please refresh the page and select another time.'
+                'message_sk': 'Tento čas je už obsadený. Vyberte si prosím iný.',
+                'message_en': 'This time has already been taken. Please choose another one.'
             }, status=409)
         
-        # Load config
-        reload_config(config)
+        # Load config (own copy – a shared one would be emptied by a parallel request)
+        config = load_config()
 
         # Server-side availability guard for public bookings. The admin keeps full
         # freedom (manual/override bookings), but a stale or tampered client must
@@ -575,7 +572,7 @@ def create_reservation(request):
 
 def check_available_slots(request):
     if request.method == 'POST':
-        reload_config(config)
+        config = load_config()
         try:
             json_data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
@@ -690,7 +687,7 @@ def check_available_slots_ahead(request, worker):
         if worker not in ('Roman', 'Evka'):
             return JsonResponse({'status': 'error', 'message': 'Invalid worker.'}, status=400)
 
-        reload_config(config)
+        config = load_config()
 
         if 'settings-roman' not in config or 'settings-evka' not in config:
             return JsonResponse({'status': 'error', 'message': 'Server configuration missing.'}, status=503)
@@ -844,7 +841,7 @@ def check_available_durations(request, worker):
         if worker not in ('Roman', 'Evka'):
             return JsonResponse({'status': 'error', 'message': 'Invalid worker.'}, status=400)
 
-        reload_config(config)
+        config = load_config()
         try:
             json_data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
