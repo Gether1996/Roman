@@ -264,6 +264,96 @@ class ClientCancelTests(BaseTest):
         self.assertEqual(mail.outbox, [])
 
 
+class ReservationNotesTests(BaseTest):
+    """The internal note stays with the salon, the message for the client goes to cancellation_reason."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = CustomUser.objects.create(email='jan@test.sk', username='jan@test.sk')
+        self.client.force_login(self.admin)
+        day = next_weekday('Monday')
+        self.reservation = Reservation.objects.create(
+            name_surname='Ján Test', email='jan@test.sk', worker='Roman', status='Schválená', active=True, personal_note='INTERNE',
+            datetime_from=datetime.combine(day, time(10)), datetime_to=datetime.combine(day, time(11)))
+
+    def cancel(self, note):
+        return self.client.delete('/deactivate_reservation_by_admin/', json.dumps({'id': self.reservation.id, 'note': note}),
+                                  content_type='application/json')
+
+    def html(self):
+        message = mail.outbox[-1]
+        return next(str(body) for body, kind in message.alternatives if kind == 'text/html')
+
+    def test_cancelling_keeps_the_internal_note_and_sends_the_message_once(self):
+        self.assertEqual(self.cancel('Ochorel som, <b>ozvem</b> sa').json()['status'], 'success')
+        self.reservation.refresh_from_db()
+        self.assertEqual((self.reservation.status, self.reservation.personal_note, self.reservation.cancellation_reason),
+                         ('Zrušená Masérom', 'INTERNE', 'Ochorel som, <b>ozvem</b> sa'))
+        self.assertEqual(self.html().count('Ochorel som, &lt;b&gt;ozvem&lt;/b&gt; sa'), 1)
+        self.assertNotIn('INTERNE', self.html())
+
+    def test_empty_message_changes_no_note(self):
+        self.assertEqual(self.cancel('').status_code, 200)
+        self.reservation.refresh_from_db()
+        self.assertEqual((self.reservation.personal_note, self.reservation.cancellation_reason), ('INTERNE', ''))
+        self.assertNotIn('INTERNE', self.html())
+        self.assertNotIn('Dôvod zrušenia', self.html())
+
+    def test_too_long_message_is_refused_not_cut(self):
+        response = self.cancel('ž' * 255)
+        self.assertEqual((response.status_code, response.json()['error_code']), (400, 'MESSAGE_TOO_LONG'))
+        self.assertIn('254', response.json()['message_sk'])
+        self.reservation.refresh_from_db()
+        self.assertEqual((self.reservation.status, self.reservation.active), ('Schválená', True))
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(self.cancel('ž' * 254).status_code, 200)
+
+    def test_cancelled_reservation_keeps_the_first_reason(self):
+        Reservation.objects.update(status='Zrušená zákazníkom', active=False, cancellation_reason='Klient nemôže')
+        before = Reservation.objects.values().get()
+        self.assertEqual(self.cancel('').json()['error_code'], 'ALREADY_CANCELLED')
+        self.assertEqual(Reservation.objects.values().get(), before)
+        self.assertEqual(mail.outbox, [])
+
+    def test_client_never_gets_the_internal_note(self):
+        self.assertEqual(self.post('/resend_confirmation/', {'id': self.reservation.id}).status_code, 200)
+        self.assertNotIn('INTERNE', self.html() + str(mail.outbox[-1].attachments))
+        self.post(f'/api/admin/reservations/{self.reservation.id}/update/', {'time_from': '12:00', 'notify': True})
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertNotIn('INTERNE', self.html())
+        page = Client().get(f'/approve_reservation_mail/{self.reservation.id}/?t={approve_token(self.reservation.id)}')
+        self.assertNotContains(page, 'INTERNE')
+        self.cancel('Dovidenia')
+        client = Client()
+        client.force_login(self.owner)
+        response = client.get('/api/my-reservations/')
+        self.assertNotIn('INTERNE', response.content.decode())
+        row = response.json()['reservations'][0]
+        self.assertNotIn('personal_note', row)
+        self.assertEqual(row['cancellation_reason'], 'Dovidenia')
+        self.assertEqual(client.get('/get_all_reservations_data/').status_code, 403)
+
+    def test_confirmation_only_for_approved_reservation(self):
+        for status, active in (('Čaká sa schválenie', False), ('Zrušená Masérom', False), ('Zrušená zákazníkom', False)):
+            Reservation.objects.update(status=status, active=active)
+            response = self.post('/resend_confirmation/', {'id': self.reservation.id})
+            self.assertEqual((response.status_code, response.json()['error_code']), (409, 'NOT_APPROVED'))
+            self.assertTrue(response.json()['message_sk'] and response.json()['message_en'])
+        self.assertEqual(mail.outbox, [])
+        Reservation.objects.update(status='Schválená', active=True)
+        self.assertEqual(self.post('/resend_confirmation/', {'id': self.reservation.id}).status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_reason_from_the_client_reaches_the_salon_once(self):
+        client = Client()
+        client.force_login(self.owner)
+        data = {'reservation_id': self.reservation.id, 'reason': 'x' * 255}
+        self.assertEqual(client.delete('/deactivate_reservation/', json.dumps(data), content_type='application/json').status_code, 400)
+        data['reason'] = 'Ochorel som'
+        self.assertEqual(client.delete('/deactivate_reservation/', json.dumps(data), content_type='application/json').status_code, 200)
+        self.assertEqual(self.html().count('Ochorel som'), 1)
+
+
 class AdminReservationTests(BaseTest):
     def setUp(self):
         super().setUp()

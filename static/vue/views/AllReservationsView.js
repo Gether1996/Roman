@@ -134,8 +134,8 @@ export const AllReservationsView = defineComponent({
         title: t('profile.cancelConfirm'),
         text: describe(reservation),
         input: 'text',
-        inputLabel: t(reservation.email ? 'admin.messageForClient' : 'admin.internalNote'),
-        inputAttributes: { maxlength: 200 },
+        inputLabel: t(reservation.email ? 'admin.messageForClient' : 'admin.cancelReason'),
+        inputAttributes: { maxlength: 254 },
         showCancelButton: true,
         confirmButtonText: t('profile.cancelReservation'),
         cancelButtonText: t('reservation.back'),
@@ -264,11 +264,7 @@ export const AllReservationsView = defineComponent({
           confirmButtonColor: '#0f7e7a',
         });
       } catch (error) {
-        window.Swal.fire({
-          icon: 'error',
-          title: localizedBackendMessage(error.data, store.language, t('reservation.failed')),
-          confirmButtonColor: '#0f7e7a',
-        });
+        showFailure(error);
       }
     }
 
@@ -280,6 +276,11 @@ export const AllReservationsView = defineComponent({
       if (isCancelledRes(r)) return 'status-cancelled';
       if (r.status === 'Schválená') return 'status-ok';
       return 'status-pending';
+    }
+
+    // The e-mail says "confirmed", so only an approved reservation can get it.
+    function canResend(r) {
+      return resStatusClass(r) === 'status-ok';
     }
 
     function resStatusLabel(r) {
@@ -336,6 +337,7 @@ export const AllReservationsView = defineComponent({
       promptResend,
       saveFilesPerPage,
       resStatusClass,
+      canResend,
       resStatusLabel,
       t,
     };
@@ -466,7 +468,7 @@ export const AllReservationsView = defineComponent({
               <div class="res-card-actions">
                 <button v-if="!isCancelledRes(r)" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
                 <button type="button" @click="promptNote(r)"><i class="fa-solid fa-pen" aria-hidden="true"></i>{{ t('admin.addNote') }}</button>
-                <button type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
+                <button v-if="canResend(r)" type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
               </div>
               <div class="res-card-foot">
                 <span class="res-created-label">{{ t('profile.created') }} {{ r.created_at.slice(0, 16) }}</span>
@@ -535,7 +537,7 @@ export const AllReservationsView = defineComponent({
                   <button class="btn-icon btn-icon--note" :title="t('admin.addNoteFull')" @click="promptNote(r)">
                     <i class="fa-solid fa-pen"></i>
                   </button>
-                  <button class="btn-icon btn-icon--send" :title="t('admin.resend')" @click="promptResend(r)">
+                  <button v-if="canResend(r)" class="btn-icon btn-icon--send" :title="t('admin.resend')" @click="promptResend(r)">
                     <i class="fa-solid fa-paper-plane"></i>
                   </button>
                   <button class="btn-icon btn-icon--del" :title="t('common.delete')" @click="promptDelete(r)">

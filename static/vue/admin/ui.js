@@ -194,7 +194,7 @@ export async function confirmDialog({ title, text = '', html = '', confirm = 'Po
   return result.isConfirmed;
 }
 
-export async function promptDialog({ title, label = '', value = '', placeholder = '', confirm = 'Uložiť', required = false, textarea = false, maxLength = 200 }) {
+export async function promptDialog({ title, label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200 }) {
   const result = await window.Swal.fire({
     ...swalBase,
     title,
@@ -205,6 +205,7 @@ export async function promptDialog({ title, label = '', value = '', placeholder 
     inputAttributes: { maxlength: String(maxLength) },
     showCancelButton: true,
     confirmButtonText: confirm,
+    cancelButtonText: cancel,
     inputValidator: (v) => (required && !String(v || '').trim() ? 'Toto pole je povinné.' : null),
   });
   return result.isConfirmed ? (result.value ?? '') : null;

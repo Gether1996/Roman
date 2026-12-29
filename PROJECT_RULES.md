@@ -70,8 +70,8 @@ The core model. Key fields:
 - `status` — text: `"Čaká sa schválenie"`, `"Schválená"`, `"Zrušená zákazníkom"`, etc.
 - `created_at`, `updated_at` — naive datetimes set via `datetime.now()`
 - `special_request` — note from client
-- `personal_note` — internal admin note
-- `cancellation_reason`
+- `personal_note` — internal admin note; never in an e-mail, on a public page or in the client's API
+- `cancellation_reason` — reason or message of the side that cancelled; the other side sees it (e-mail, profile)
 
 Color coding: `get_color()` — cancelled = `#8B0000`; Evka = `#ff1493`; Roman = `#007bff`.
 
@@ -179,7 +179,9 @@ Cleared after sending and after signing out.
 ### Cancellation:
 - Client cancels: `DELETE /deactivate_reservation/` — `active=False`, `status="Zrušená zákazníkom"`, notification email to salon.
   The profile offers it for approved and waiting reservations. Only an own one (same e-mail, 403), not past (400) and not cancelled yet (409).
-- Admin cancels: `DELETE /deactivate_reservation_by_admin/` — includes cancellation reason, email to client.
+- Admin cancels: `DELETE /deactivate_reservation_by_admin/` — `note` is the message for the client, stored in `cancellation_reason` (over 254 characters → 400, never cut),
+  `personal_note` stays untouched, email to client. Already cancelled → 409.
+- `POST /resend_confirmation/` works only for an approved reservation (409 `NOT_APPROVED`), the e-mail says "confirmed".
 - Admin deletes entirely: `DELETE /delete_reservation/`.
 
 ### Slot logic:

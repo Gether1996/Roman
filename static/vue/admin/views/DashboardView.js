@@ -49,7 +49,7 @@ export const DashboardView = defineComponent({
     }
 
     async function reject(r) {
-      const note = await promptDialog({ title: 'Zamietnuť / zrušiť rezerváciu?', label: 'Správa pre klienta (nepovinné, príde e-mailom)', confirm: 'Zrušiť rezerváciu', textarea: true });
+      const note = await promptDialog({ title: 'Zamietnuť / zrušiť rezerváciu?', label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)', confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254 });
       if (note === null) return;
       try {
         await api.del('/deactivate_reservation_by_admin/', { id: r.id, note });

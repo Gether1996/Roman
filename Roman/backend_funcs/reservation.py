@@ -916,6 +916,14 @@ def check_available_durations(request, worker):
         return JsonResponse({'status': 'success', 'available_durations': available_durations})
     return JsonResponse({'status': 'error'})
 
+def cancellation_message(value):
+    """Text for the other side of a cancellation -> (text, error response). Too long is refused, never cut."""
+    text = str(value or '').strip()
+    limit = Reservation._meta.get_field('cancellation_reason').max_length
+    if len(text) > limit:
+        return None, JsonResponse({'status': 'error', 'error_code': 'MESSAGE_TOO_LONG', 'message_sk': f'Správa je príliš dlhá, najviac {limit} znakov.', 'message_en': f'The message is too long, {limit} characters at most.'}, status=400)
+    return text, None
+
 def deactivate_reservation(request):
     if request.method == 'DELETE':
         if not request.user.is_authenticated:
@@ -929,10 +937,13 @@ def deactivate_reservation(request):
                 return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Táto rezervácia je už zrušená.', 'message_en': 'This reservation is already cancelled.'}, status=409)
             if not request.user.is_superuser and reservation.datetime_to < datetime.now():
                 return JsonResponse({'status': 'error', 'error_code': 'RESERVATION_PAST', 'message_sk': 'Rezervácia, ktorá už prebehla, sa nedá zrušiť.', 'message_en': 'A past reservation cannot be cancelled.'}, status=400)
+            reason, refusal = cancellation_message(json_data.get('reason'))
+            if refusal:
+                return refusal
             before = reservation_snapshot(reservation)
             reservation.active = False
             reservation.status = 'Zrušená zákazníkom'
-            reservation.cancellation_reason = json_data.get('reason')
+            reservation.cancellation_reason = reason
             reservation.save()
             log_change(request, 'cancel', 'reservation', 'Klient zrušil rezerváciu: ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
@@ -943,7 +954,7 @@ def deactivate_reservation(request):
                                                 {'reservation': prepare_reservation_data(reservation),
                                                     'button': None,
                                                     'accept_link': None,
-                                                    'text': f'Dôvod zrušenia: {reservation.cancellation_reason if reservation.cancellation_reason else "Zrušené zákazníkom bez udania dôvodu."}',
+                                                    'text': 'Rezervácia zrušená zákazníkom' if reason else 'Zrušené zákazníkom bez udania dôvodu.',  # the reason is in the table below
                                                     })
                 send_email(subject, html_message, notification_email())
             except Exception as email_error:
@@ -1006,6 +1017,9 @@ def resend_confirmation(request):
     except Reservation.DoesNotExist:
         return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'}, status=404)
 
+    if (reservation.status or '').startswith('Zrušená') or not (reservation.active or reservation.status == 'Schválená'):
+        return JsonResponse({'status': 'error', 'error_code': 'NOT_APPROVED', 'message_sk': 'Potvrdenie sa dá poslať len pri schválenej rezervácii.', 'message_en': 'The confirmation can only be sent for an approved reservation.'}, status=409)
+
     if not reservation.email:
         return JsonResponse({'status': 'error', 'message_sk': 'Táto rezervácia nemá e-mailovú adresu.', 'message_en': 'This reservation has no e-mail address.'}, status=400)
 
@@ -1035,10 +1049,15 @@ def deactivate_reservation_by_admin(request):
 
         try:
             reservation = Reservation.objects.get(id=json_data.get('id'))
+            if reservation.status in CANCELLED_STATUSES:  # keep who cancelled it and why
+                return JsonResponse({'status': 'error', 'error_code': 'ALREADY_CANCELLED', 'message_sk': 'Táto rezervácia je už zrušená.', 'message_en': 'This reservation is already cancelled.'}, status=409)
+            message, refusal = cancellation_message(json_data.get('note'))
+            if refusal:
+                return refusal
             before = reservation_snapshot(reservation)
             reservation.active = False
             reservation.status = 'Zrušená Masérom'
-            reservation.personal_note = json_data.get('note')
+            reservation.cancellation_reason = message  # the client sees it, personal_note is only for the salon
             reservation.save()
             log_change(request, 'cancel', 'reservation', 'Zrušená rezervácia (admin): ' + reservation_label(reservation), obj=reservation,
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
@@ -1050,7 +1069,7 @@ def deactivate_reservation_by_admin(request):
                                                     {'reservation': prepare_reservation_data(reservation),
                                                      'button': None,
                                                      'accept_link': None,
-                                                     'text': f'Poznámka maséra: {json_data.get("note")}' if json_data.get("note") else "",
+                                                     'text': 'Rezervácia zrušená / Reservation cancelled',
                                                      })
                     send_email(subject, html_message, reservation.email)
             except Exception as email_error:

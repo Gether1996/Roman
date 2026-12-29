@@ -108,8 +108,8 @@ const ReservationDetail = defineComponent({
       const r = reservation.value;
       const note = await promptDialog({
         title: 'Zrušiť rezerváciu?',
-        label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Interná poznámka (nepovinné)',
-        confirm: 'Zrušiť rezerváciu', textarea: true, value: r.personal_note || '',
+        label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)',
+        confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254,
       });
       if (note === null) return;
       try {
@@ -138,7 +138,10 @@ const ReservationDetail = defineComponent({
       try {
         const data = await api.post('/resend_confirmation/', { id: r.id });
         toast(data.message_sk || 'Potvrdenie bolo odoslané.');
-      } catch (error) { toastError(error); }
+      } catch (error) {
+        toastError(error);
+        load();
+      }
     }
 
     async function editNote() {
@@ -256,7 +259,7 @@ const ReservationDetail = defineComponent({
         <template v-if="reservation && !editing">
           <button class="adm-btn is-ghost is-danger" @click="remove"><i class="fa-solid fa-trash"></i><span class="hide-sm"> Vymazať</span></button>
           <span style="flex:1"></span>
-          <button v-if="reservation.email && reservation.status_key !== 'cancelled'" class="adm-btn is-soft" @click="resend" title="Znovu odoslať potvrdzovací e-mail"><i class="fa-solid fa-paper-plane"></i><span class="hide-sm"> Poslať potvrdenie</span></button>
+          <button v-if="reservation.email && reservation.status_key === 'approved'" class="adm-btn is-soft" @click="resend" title="Znovu odoslať potvrdzovací e-mail"><i class="fa-solid fa-paper-plane"></i><span class="hide-sm"> Poslať potvrdenie</span></button>
           <button v-if="reservation.status_key !== 'cancelled'" class="adm-btn is-soft is-danger" @click="cancel"><i class="fa-solid fa-ban"></i> Zrušiť</button>
           <button class="adm-btn is-soft" @click="startEdit"><i class="fa-solid fa-pen"></i> Upraviť</button>
           <button v-if="reservation.status_key === 'pending'" class="adm-btn is-primary" @click="approve"><i class="fa-solid fa-check"></i> Schváliť</button>
