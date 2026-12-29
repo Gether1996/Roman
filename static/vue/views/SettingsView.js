@@ -26,7 +26,7 @@ export const SettingsView = defineComponent({
         await save(worker);
         store.notify(t('schedule.saved', { worker }));
       } catch (error) {
-        result[worker] = t('schedule.saveFailed');
+        result[worker] = 'schedule.saveFailed';
       }
     }
 
@@ -122,7 +122,7 @@ export const SettingsView = defineComponent({
               <small v-if="!daysAheadOk(worker)" class="field-error" role="alert">{{ t('schedule.wrongDaysAhead') }}</small>
             </div>
 
-            <p v-if="result[worker]" class="form-error" role="alert">{{ result[worker] }}</p>
+            <p v-if="result[worker]" class="form-error" role="alert">{{ t(result[worker]) }}</p>
             <div class="week-save">
               <span role="status">{{ isDirty(worker) ? t('schedule.changed') : '' }}</span>
               <button v-if="isDirty(worker)" type="button" class="booking-link" :disabled="saving[worker]" @click="discard(worker)">{{ t('schedule.discard') }}</button>

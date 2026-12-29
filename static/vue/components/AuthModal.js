@@ -90,8 +90,8 @@ export const AuthModal = defineComponent({
         if (!form.name.trim()) found.name = t('auth.missingField');
         if (!form.surname.trim()) found.surname = t('auth.missingField');
         if (!form.phone_number.trim()) found.phone_number = t('reservation.errorNoPhone');
-        const passwordError = newPasswordError(form.password, t);
-        if (passwordError) found.password = passwordError;
+        const passwordError = newPasswordError(form.password);
+        if (passwordError) found.password = t(passwordError);
         if (!form.consent) found.consent = t('auth.missingConsent');
       }
       if (mode.value === 'login' && !form.password) found.password = t('auth.missingPassword');
@@ -205,8 +205,10 @@ export const AuthModal = defineComponent({
           <template v-if="mode === 'register'">
             <label class="consent-check">
               <input type="checkbox" v-model="form.consent" aria-required="true" :aria-invalid="!!errors.consent" :aria-describedby="errors.consent ? 'auth-consent-error' : null" />
-              <span v-if="store.language === 'en'">I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms</router-link> and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.</span>
-              <span v-else>Súhlasím s <router-link to="/obchodne-podmienky/" target="_blank">obchodnými podmienkami</router-link> a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.</span>
+              <i18n-t keypath="consent.register" tag="span" scope="global">
+                <template #terms><router-link to="/obchodne-podmienky/" target="_blank">{{ t('consent.registerTerms') }}</router-link></template>
+                <template #privacy><router-link to="/ochrana-osobnych-udajov/" target="_blank">{{ t('consent.privacy') }}</router-link></template>
+              </i18n-t>
             </label>
             <p v-if="errors.consent" id="auth-consent-error" class="field-error consent-error">{{ errors.consent }}</p>
           </template>

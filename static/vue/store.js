@@ -2,7 +2,7 @@ const { reactive } = Vue;
 
 import { fetchJSON } from './utils/api.js';
 import { dropForeignChoice } from './utils/bookingChoice.js';
-import { normalizeText } from './utils/formatters.js';
+import { formatServiceName, normalizeText } from './utils/formatters.js';
 
 let noticeTimer = null;
 
@@ -32,7 +32,9 @@ export const store = reactive({
     const data = await fetchJSON('/api/bootstrap/');
     this.isAuthenticated = data.is_authenticated;
     this.isSuperuser = data.is_superuser;
-    this.language = data.language || 'sk';
+    // The language lives in the session. When that has ended meanwhile (expired, a changed password), the page keeps the one it is in.
+    if (!this.isBootstrapped) this.language = data.language || 'sk';
+    else if (data.language !== this.language) fetchJSON(`/switch_language/${this.language}/`, { method: 'POST' }).catch(() => null);
     this.user = data.user || this.user;
     dropForeignChoice(this.role);
     if (data.content) this.content = data.content;
@@ -65,6 +67,23 @@ export function tr(value, lang = store.language) {
   if (value == null) return '';
   if (typeof value === 'string') return value;
   return (lang === 'en' ? value.en : value.sk) || value.sk || value.en || '';
+}
+
+/** Name of a massage stored in a reservation (always the Slovak `backend_name`) as the price list has it in this language. */
+export function massageName(stored, lang = store.language) {
+  const service = section('services', []).find((one) => one.backend_name === stored);
+  return (service && tr(service.name, lang)) || formatServiceName(stored, lang);
+}
+
+/** The same for the admin: in Slovak exactly what is stored. */
+export const storedMassage = (stored, lang = store.language) => (lang === 'en' ? massageName(stored, lang) : stored || '');
+
+/** Stored names to look for when somebody types what an English page shows ("massage" -> "masáž"). */
+export function searchedMassages(text, lang = store.language) {
+  if (lang !== 'en' || !text) return text ? [text] : [];
+  const typed = normalizeText(text);
+  const listed = section('services', []).filter((one) => normalizeText(tr(one.name, 'en')).includes(typed)).map((one) => one.backend_name);
+  return [...new Set([text, text.replace(/massage/gi, 'masáž').replace(/system/gi, 'systém'), ...listed])];
 }
 
 /** Shortcut to a content section with a safe fallback. */

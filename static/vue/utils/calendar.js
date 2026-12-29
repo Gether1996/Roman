@@ -1,5 +1,7 @@
 /** What /calendar_view_admin/ and /sprava/kalendar have in common. Names of clients go in only as text. */
 
+import { monthName, shortDate } from './dates.js';
+
 const MORNING = 7;
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -8,25 +10,22 @@ export const isPhoneCalendar = () => window.innerWidth < 720;
 /** Date from FullCalendar -> 'YYYY-MM-DDTHH:MM' of the wall clock, so it can be compared as a text. */
 export const localISO = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
-function dayLabel(date, language) {
-  return language === 'en'
-    ? date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-    : date.toLocaleDateString('sk', { weekday: 'short', day: 'numeric', month: 'numeric' });
-}
+/** FullCalendar writes "Dec 28, 2026" in plain 'en'. */
+export const calendarLocale = (language) => (language === 'en' ? 'en-gb' : 'sk');
 
 /** Title that fits between the buttons on a phone: "st 30. 12.", "28. 12. – 3. 1.", "december 2026" */
 export function shortTitle(view, language) {
+  const day = (date) => localISO(date).slice(0, 10);
   const last = new Date(view.currentEnd.getFullYear(), view.currentEnd.getMonth(), view.currentEnd.getDate() - 1);
-  if (view.type === 'dayGridMonth') return view.currentStart.toLocaleDateString(language === 'en' ? 'en-GB' : 'sk', { month: 'long', year: 'numeric' });
-  if (localISO(last) <= localISO(view.currentStart)) return dayLabel(view.currentStart, language);
-  const short = (d) => (language === 'en' ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : `${d.getDate()}. ${d.getMonth() + 1}.`);
+  if (view.type === 'dayGridMonth') return `${monthName(day(view.currentStart), language)} ${view.currentStart.getFullYear()}`;
+  if (localISO(last) <= localISO(view.currentStart)) return shortDate(day(view.currentStart), language);
+  const short = (date) => shortDate(day(date), language).replace(/^\S+ /, '');
   return `${short(view.currentStart)} – ${short(last)}`;
 }
 
 /** { day: 'st 30. 12.', time: '9:00' } of 'YYYY-MM-DDTHH:MM' */
 export function whenParts(iso, language) {
-  const [year, month, day, hours, minutes] = iso.split(/[-T:]/).map(Number);
-  return { day: dayLabel(new Date(year, month - 1, day), language), time: `${hours}:${pad(minutes)}` };
+  return { day: shortDate(iso.slice(0, 10), language), time: `${Number(iso.slice(11, 13))}:${iso.slice(14, 16)}` };
 }
 
 /** What the open day or week holds. `now` and `known` (the next reservation as the server knows it) are 'YYYY-MM-DDTHH:MM…'.

@@ -41,6 +41,8 @@ from Roman.backend_funcs import admin_api
 from viewer.views import approve_reservation_mail, get_all_reservations_data, vue_app
 
 
+handler404 = 'viewer.views.page_not_found'
+
 urlpatterns = [
     path('', vue_app, name='homepage'),
     path('reservation/', vue_app, name='reservation'),

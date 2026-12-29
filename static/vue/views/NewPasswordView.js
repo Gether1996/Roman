@@ -62,7 +62,7 @@ export const NewPasswordView = defineComponent({
     async function submit() {
       if (saving.value) return;
       formError.value = null;
-      passwordError.value = newPasswordError(password.value, t);
+      passwordError.value = newPasswordError(password.value);
       if (passwordError.value) {
         await nextTick();
         focusFirstError(root.value);
@@ -117,7 +117,7 @@ export const NewPasswordView = defineComponent({
           <h1 tabindex="-1">{{ t('auth.resetTitle') }}</h1>
           <p>{{ email }}</p>
           <input type="text" name="username" autocomplete="username" :value="email" readonly hidden />
-          <form-field id="new-password" v-model="password" type="password" :label="t('auth.resetTitle')" :hint="t('auth.passwordHint')" :error="passwordError"
+          <form-field id="new-password" v-model="password" type="password" :label="t('auth.resetTitle')" :hint="t('auth.passwordHint')" :error="passwordError && t(passwordError)"
             name="new-password" autocomplete="new-password" />
           <p v-if="formError" class="form-error" role="alert">{{ localizedBackendMessage(formError, store.language, t('auth.failed')) }}</p>
           <button type="submit" class="btn btn-primary-strong" :disabled="saving">{{ saving ? t('common.loading') : t('auth.submitReset') }}</button>

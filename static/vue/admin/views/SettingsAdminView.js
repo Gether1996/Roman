@@ -3,7 +3,7 @@ const { defineComponent, ref, reactive, onMounted } = Vue;
 
 import { adminComponents } from '../components.js';
 import { useSections } from '../useContent.js';
-import { api, toast, toastError } from '../ui.js';
+import { api, plural, toast, toastError } from '../ui.js';
 
 export const SettingsAdminView = defineComponent({
   name: 'SettingsAdminView',
@@ -110,10 +110,10 @@ export const SettingsAdminView = defineComponent({
                   <a-number v-model="rules.break_minutes" :min="0" :max="120" :step="5" suffix="min" />
                 </a-field>
                 <a-field label="Koľko dní dopredu je online rezervácia zatvorená" :hint="leadLabel(rules.public_lead_days)">
-                  <a-number v-model="rules.public_lead_days" :min="0" :max="30" suffix="dní" />
+                  <a-number v-model="rules.public_lead_days" :min="0" :max="30" :suffix="plural(rules.public_lead_days, 'deň', 'dni', 'dní')" />
                 </a-field>
                 <a-field label="Koľko dní dopredu vidí administrátor voľné termíny" hint="Pre klientov sa počet dní nastavuje pri každom terapeutovi v sekcii Rozvrh a voľno.">
-                  <a-number v-model="rules.admin_days_ahead" :min="7" :max="730" :step="10" suffix="dní" />
+                  <a-number v-model="rules.admin_days_ahead" :min="7" :max="730" :step="10" :suffix="plural(rules.admin_days_ahead, 'deň', 'dni', 'dní')" />
                 </a-field>
               </template>
             </a-card>

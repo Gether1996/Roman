@@ -1,14 +1,16 @@
 // Informational cookie notice. The site uses only strictly necessary cookies,
 // so no consent choice is needed – just a dismissable notice with a link.
 const { defineComponent, ref, computed } = Vue;
+const { useI18n } = VueI18n;
 
-import { store, tr, section } from '../store.js';
+import { tr, section } from '../store.js';
 
 const STORAGE_KEY = 'cookie_notice';
 
 export const CookieBanner = defineComponent({
   name: 'CookieBanner',
   setup() {
+    const { t } = useI18n();
     let dismissed = false;
     try { dismissed = localStorage.getItem(STORAGE_KEY) === '1'; } catch (e) { dismissed = false; }
     const visible = ref(!dismissed);
@@ -17,14 +19,14 @@ export const CookieBanner = defineComponent({
       visible.value = false;
       try { localStorage.setItem(STORAGE_KEY, '1'); } catch (e) { /* ignore */ }
     }
-    return { store, tr, visible, config, close };
+    return { t, tr, visible, config, close };
   },
   template: `
     <div v-if="visible && config.enabled !== false && tr(config.text)" class="cookie-banner" role="region" aria-label="Cookies">
       <i class="fa-solid fa-cookie-bite"></i>
       <p>
         {{ tr(config.text) }}
-        <router-link to="/cookies/">{{ store.language === 'en' ? 'More information' : 'Viac informácií' }}</router-link>
+        <router-link to="/cookies/">{{ t('legal.more') }}</router-link>
       </p>
       <button type="button" class="btn btn-primary-strong" @click="close">{{ tr(config.button) || 'OK' }}</button>
     </div>

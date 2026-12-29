@@ -7,7 +7,6 @@ from statistics import mean
 from django.conf import settings
 from django.http import JsonResponse
 from django.utils.translation import activate
-from django.utils.translation import gettext_lazy as _
 
 from viewer.models import (
     GalleryPhoto,
@@ -47,11 +46,11 @@ def static_file_url(file_field):
 def switch_language(request, language_code):
     if request.method == 'POST':
         if language_code not in ('sk', 'en'):
-            return JsonResponse({"status": "error", "message": "Invalid language code."}, status=400)
+            return JsonResponse({"status": "error", "message_sk": "Neznámy jazyk.", "message_en": "Unknown language."}, status=400)
         activate(language_code)
         request.session['django_language'] = language_code
         return JsonResponse({"status": "success"})
-    return JsonResponse({"status": "error"})
+    return JsonResponse({"status": "error", "message_sk": "Nesprávna metóda.", "message_en": "Invalid method."})
 
 
 def bootstrap(request):
@@ -86,7 +85,7 @@ def homepage_data(request):
         {
             'id': photo.id,
             'src': static_file_url(photo.photo),
-            'alt': photo.caption or 'Foto',
+            'alt': photo.caption or '',
             'caption': photo.caption,
         }
         for photo in GalleryPhoto.objects.filter(is_visible=True).order_by('order', 'id')
@@ -95,7 +94,7 @@ def homepage_data(request):
         {
             'id': voucher.id,
             'src': static_file_url(voucher.photo),
-            'alt': voucher.caption or 'Poukážka',
+            'alt': voucher.caption or '',
             'caption': voucher.caption,
         }
         for voucher in VoucherPhoto.objects.filter(is_visible=True).order_by('order', 'id')
@@ -164,7 +163,7 @@ def my_reservations(request):
     get_request_language(request)
 
     if not request.user.is_authenticated:
-        return JsonResponse({'status': 'error'}, status=401)
+        return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'You are not signed in.'}, status=401)
 
     # Only the account decides. The e-mail typed in the registration is not verified, so it proves nothing;
     # older reservations are attached in claim_reservations.py.
@@ -254,9 +253,9 @@ def admin_calendar_data(request):
     get_request_language(request)
 
     if not request.user.is_authenticated:
-        return JsonResponse({'status': 'error'}, status=401)
+        return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'You are not signed in.'}, status=401)
     if not request.user.is_superuser:
-        return JsonResponse({'status': 'error'}, status=403)
+        return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'}, status=403)
 
     current_datetime = datetime.now()
     # Only show reservations that actually occupy a slot (pending or approved).
@@ -293,12 +292,12 @@ def add_review(request):
     try:
         json_data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
-        return JsonResponse({'error': 'Invalid input'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát dát.', 'message_en': 'Invalid data format.'}, status=400)
 
     if not get_section('sections').get('reviews', {}).get('allow_new', True):
-        return JsonResponse({'error': 'Pridávanie hodnotení je momentálne vypnuté.'}, status=403)
+        return JsonResponse({'status': 'error', 'message_sk': 'Pridávanie hodnotení je momentálne vypnuté.', 'message_en': 'Adding reviews is switched off at the moment.'}, status=403)
     if json_data.get('website'):  # honeypot field – bots fill it, humans never see it
-        return JsonResponse({'message': 'Review submitted successfully'}, status=200)
+        return JsonResponse({'status': 'success'}, status=200)
 
     name = json_data.get('name_surname')
     message = json_data.get('message')
@@ -306,23 +305,23 @@ def add_review(request):
     worker = json_data.get('worker')
 
     if not name or not message or not stars or not worker:
-        return JsonResponse({'error': 'Invalid input'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Vyplňte všetky polia hodnotenia.', 'message_en': 'Please complete all review fields.'}, status=400)
     if str(worker).lower() not in ('roman', 'evka'):
-        return JsonResponse({'error': 'Invalid therapist'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Neplatný terapeut.', 'message_en': 'Invalid therapist.'}, status=400)
     if not json_data.get('consent'):
-        return JsonResponse({'error': 'Pre zverejnenie hodnotenia je potrebný súhlas. / Consent is required.'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Prosím, potvrďte súhlas so zverejnením hodnotenia.', 'message_en': 'Please agree to the publication of your review.'}, status=400)
 
     if len(str(name)) > 150:
-        return JsonResponse({'error': 'Name is too long (max 150 characters).'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Meno je príliš dlhé, najviac 150 znakov.', 'message_en': 'The name is too long, 150 characters at most.'}, status=400)
     if len(str(message)) > 1000:
-        return JsonResponse({'error': 'Message is too long (max 1000 characters).'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Správa je príliš dlhá, najviac 1000 znakov.', 'message_en': 'The message is too long, 1000 characters at most.'}, status=400)
 
     try:
         stars = int(stars)
         if stars < 1 or stars > 5:
-            return JsonResponse({'error': 'Rating must be between 1 and 5'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Hodnotenie musí byť od 1 do 5.', 'message_en': 'The rating must be from 1 to 5.'}, status=400)
     except ValueError:
-        return JsonResponse({'error': 'Rating must be a number'}, status=400)
+        return JsonResponse({'status': 'error', 'message_sk': 'Hodnotenie musí byť od 1 do 5.', 'message_en': 'The rating must be from 1 to 5.'}, status=400)
 
     review = Review.objects.create(
         name_surname=name,
@@ -334,7 +333,7 @@ def add_review(request):
     log_change(request, 'create', 'review', f'Nové hodnotenie ({stars}★, {worker.capitalize()}) od {name}: „{str(message)[:120]}“',
                obj=review, actor_name=name)
 
-    return JsonResponse({'message': 'Review submitted successfully'}, status=200)
+    return JsonResponse({'status': 'success'}, status=200)
 
 
 def delete_review(request, id):
@@ -350,5 +349,5 @@ def delete_review(request, id):
             review.delete()
             return JsonResponse({'status': 'success'})
         except Review.DoesNotExist:
-            return JsonResponse({'status': 'error'})
-    return JsonResponse({'status': 'error', 'message': _('Zly request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Hodnotenie sa nenašlo.', 'message_en': 'Review not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})

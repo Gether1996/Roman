@@ -103,7 +103,7 @@
 .adm-number:focus-within { border-color: #0f7e7a; box-shadow: 0 0 0 3px rgba(15, 126, 122, .15); }
 .adm-number input[type=text] { border: 0 !important; box-shadow: none !important; width: 64px !important; min-height: 0 !important; text-align: center; padding: 0 .25rem !important; font-weight: 700; font-variant-numeric: tabular-nums; background: transparent !important; }
 .adm-number-suffix { align-self: center; color: #66757a; font-size: .85rem; padding-right: .4rem; }
-.adm-number-btn { border: 0; background: #f8f8f6; color: #34474b; width: 38px; cursor: pointer; font-size: .78rem; }
+.adm-number-btn { border: 0; background: #f8f8f6; color: #34474b; width: 44px; cursor: pointer; font-size: .78rem; }
 .adm-number-btn:hover:not(:disabled) { background: #e3f2f1; color: #0f7e7a; }
 .adm-number-btn:disabled { opacity: .35; cursor: not-allowed; }
 

@@ -1,7 +1,7 @@
 const { defineComponent, onBeforeUnmount, onMounted, watch } = Vue;
 const { useI18n } = VueI18n;
 
-import { toast, toastError } from '../ui.js';
+import { plural, toast, toastError } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { dirtyEditors } from '../useContent.js';
 import { TimeOff } from '../../components/TimeOff.js';
@@ -37,7 +37,7 @@ export const ScheduleView = defineComponent({
     onBeforeUnmount(() => dirtyEditors.delete(editor));
     onMounted(start);
 
-    return { WEEK, ...schedule, dayName, start, saveWorker };
+    return { WEEK, ...schedule, dayName, plural, start, saveWorker };
   },
   template: `
     <div>
@@ -70,7 +70,7 @@ export const ScheduleView = defineComponent({
               </div>
             </div>
             <a-field label="Koľko dní dopredu sa dá rezervovať online" hint="Napr. 30 = klienti vidia voľné termíny na najbližších 30 dní.">
-              <a-number v-model="workers[key].days_ahead" :min="1" :max="365" suffix="dní" />
+              <a-number v-model="workers[key].days_ahead" :min="1" :max="365" :suffix="plural(workers[key].days_ahead, 'deň', 'dni', 'dní')" />
             </a-field>
             <div class="adm-week-save">
               <span role="status">{{ isDirty(key) ? 'Neuložené zmeny' : '' }}</span>

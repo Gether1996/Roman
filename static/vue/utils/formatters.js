@@ -1,20 +1,3 @@
-export function formatDateInput(date) {
-  // Parse 'YYYY-MM-DD' directly – new Date('YYYY-MM-DD') is UTC and could show
-  // the previous day in time zones west of UTC.
-  const match = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (match) {
-    return `${match[3]}.${match[2]}.${match[1]}`;
-  }
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) {
-    return date;
-  }
-  const day = String(parsed.getDate()).padStart(2, '0');
-  const month = String(parsed.getMonth() + 1).padStart(2, '0');
-  const year = parsed.getFullYear();
-  return `${day}.${month}.${year}`;
-}
-
 // Anything typed by a client must go through this before it is put into HTML (e.g. the `html` of a dialog).
 export function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,7 +14,8 @@ export function formatServiceName(name, locale) {
     return name || '';
   }
   return name
-    .replace(/mas\u00e1\u017e/gi, 'massage')
+    .replace(/mas\u00e1\u017e/g, 'massage')
+    .replace(/Mas\u00e1\u017e/g, 'Massage')
     .replace(/syst\u00e9m/gi, 'system');
 }
 

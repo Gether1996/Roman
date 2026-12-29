@@ -72,7 +72,8 @@ export const TimeOff = defineComponent({
     }
 
     // What has just happened; it stays until the next action, so there is enough time to undo a deletion.
-    const notice = reactive({ text: '', undo: '', busy: false });
+    // `text` is a function, so a switched language changes it too.
+    const notice = reactive({ text: null, undo: '', busy: false });
     const tell = (text, undo = '') => Object.assign(notice, { text, undo, busy: false });
 
     async function refresh() {
@@ -80,7 +81,8 @@ export const TimeOff = defineComponent({
         await props.reload();
         gone.value = new Set();
       } catch (error) {
-        tell(`${notice.text} ${tt('timeOff.oldList')}`, notice.undo);
+        const { text } = notice;
+        tell(() => `${text()} ${tt('timeOff.oldList')}`, notice.undo);
       }
     }
 
@@ -104,13 +106,14 @@ export const TimeOff = defineComponent({
       removal.busy = true;
       removal.error = '';
       const { ids } = removal;
-      const label = ids.length > 1 && removed.value.shown.length + removed.value.hidden.length > 1 ? count(ids.length) : [...removed.value.shown, ...removed.value.hidden][0];
+      const rows = groupDays(present.value.filter((item) => ids.includes(item.id)));
+      const label = () => (rows.length === 1 ? describe(rows[0]) : count(ids.length));
       try {
         const response = await fetchJSON('/delete_turned_off_days/', { method: 'DELETE', body: JSON.stringify({ ids }) });
         gone.value = new Set([...gone.value, ...ids]);
         await nextTick();
-        const before = response.missing ? ` ${tt('timeOff.alreadyGone', { days: count(response.missing) })}` : '';
-        tell(response.deleted ? `${tt('timeOff.deleted', { what: response.missing ? count(response.deleted) : label })}${before}` : tt('timeOff.nothingLeft'), response.undo);
+        const before = () => (response.missing ? ` ${tt('timeOff.alreadyGone', { days: count(response.missing) })}` : '');
+        tell(() => (response.deleted ? `${tt('timeOff.deleted', { what: response.missing ? count(response.deleted) : label() })}${before()}` : tt('timeOff.nothingLeft')), response.undo);
         removal.busy = false;
         removal.ids = [];
       } catch (error) {
@@ -123,10 +126,10 @@ export const TimeOff = defineComponent({
       notice.busy = true;
       try {
         const response = await fetchJSON('/restore_turned_off_days/', { method: 'POST', body: JSON.stringify({ undo: notice.undo }) });
-        tell(response.restored ? tt('timeOff.restored', { days: count(response.restored) }) : tt('timeOff.nothingToRestore'));
+        tell(() => (response.restored ? tt('timeOff.restored', { days: count(response.restored) }) : tt('timeOff.nothingToRestore')));
         await refresh();
       } catch (error) {
-        tell(failure(error), error.data?.error_code === 'UNDO_EXPIRED' ? '' : notice.undo);
+        tell(() => failure(error), error.data?.error_code === 'UNDO_EXPIRED' ? '' : notice.undo);
       }
     }
 
@@ -179,9 +182,10 @@ export const TimeOff = defineComponent({
             time_from: form.whole ? null : form.time_from, time_to: form.whole ? null : form.time_to,
           }),
         });
-        const what = `${workers.join(' + ')}: ${period(form.from, form.to)}, ${hours({ whole: form.whole, time_from: form.time_from, time_to: form.time_to }).toLowerCase()}`;
-        const known = response.existing ? ` ${tt('timeOff.alreadyThere', { days: count(response.existing) })}` : '';
-        tell(response.created ? `${tt('timeOff.added', { what })}${known}` : tt('timeOff.nothingNew'));
+        const added = { ...form };
+        const what = () => `${workers.join(' + ')}: ${period(added.from, added.to)}, ${hours(added).toLowerCase()}`;
+        const known = () => (response.existing ? ` ${tt('timeOff.alreadyThere', { days: count(response.existing) })}` : '');
+        tell(() => (response.created ? `${tt('timeOff.added', { what: what() })}${known()}` : tt('timeOff.nothingNew')));
         await refresh();
         form.busy = false;
         form.open = false;
@@ -215,7 +219,7 @@ export const TimeOff = defineComponent({
       </header>
 
       <data-list :list="list" :columns="columns" :tools="tools" :sorts="sorts" :label="tt('timeOff.title')" :row-label="describe" :count-label="count" :tt="tt" :skin="skin"
-        :selected-label="tt('timeOff.selected', { days: count(list.selected.size) })" :notice="notice.text">
+        :selected-label="tt('timeOff.selected', { days: count(list.selected.size) })" :notice="notice.text ? notice.text() : ''">
         <template #date="{ row, child, opened, toggle }">
           <span class="time-off-date">{{ period(row.from, row.to) }}</span>
           <button v-if="row.children.length" type="button" class="time-off-days" :aria-expanded="opened" @click="toggle">
@@ -235,7 +239,7 @@ export const TimeOff = defineComponent({
         <template #bar><button type="button" :class="css.danger" @click="askRemoval(list.selected)"><i class="fa-solid fa-trash" aria-hidden="true"></i> {{ tt('common.delete') }}</button></template>
         <template #notice>
           <button v-if="notice.undo" type="button" :class="css.soft" :disabled="notice.busy" @click="undo"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> {{ tt('timeOff.undo') }}</button>
-          <button type="button" class="list-icon" :aria-label="tt('common.close')" @click="tell('')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+          <button type="button" class="list-icon" :aria-label="tt('common.close')" @click="tell(null)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </template>
         <template #empty>
           <p>{{ list.isFiltered ? tt('timeOff.emptyFilter') : list.filters.when === 'past' ? tt('timeOff.emptyPast') : tt('timeOff.empty') }}</p>

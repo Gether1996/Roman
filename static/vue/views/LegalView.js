@@ -1,48 +1,45 @@
 const { defineComponent, computed } = Vue;
+const { useI18n } = VueI18n;
 
-import { store, tr, section } from '../store.js';
+import { tr, section } from '../store.js';
+import { plainDate } from '../utils/dates.js';
 import { RichText } from '../components/RichText.js';
-
-function fmtDate(iso) {
-  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[3]}. ${m[2]}. ${m[1]}` : '';
-}
 
 export const LegalView = defineComponent({
   name: 'LegalView',
   components: { RichText },
   props: { page: { type: String, required: true } },
   setup(props) {
+    const { t, locale } = useI18n();
     const doc = computed(() => section('legal')[props.page] || {});
     const contact = computed(() => section('contact'));
     const general = computed(() => section('general'));
-    const isEn = computed(() => store.language === 'en');
-    return { store, tr, doc, contact, general, isEn, fmtDate };
+    return { t, locale, tr, doc, contact, general, plainDate };
   },
   template: `
     <section class="page-section container-shell legal-page">
       <div class="glass-panel legal-card">
         <span class="section-kicker">{{ general.site_name || 'Masáže Vlčince' }}</span>
         <h1>{{ tr(doc.title) }}</h1>
-        <p v-if="doc.updated" class="legal-updated">{{ isEn ? 'Effective from' : 'Platné od' }}: {{ fmtDate(doc.updated) }}</p>
+        <p v-if="doc.updated" class="legal-updated">{{ t('legal.effective') }}: {{ plainDate(doc.updated, locale) }}</p>
 
         <div class="legal-operator">
-          <strong>{{ isEn ? 'Operator' : 'Prevádzkovateľ' }}</strong>
+          <strong>{{ t('legal.operator') }}</strong>
           <span>{{ contact.company_name || general.site_name || 'Masáže Vlčince' }}</span>
           <span v-if="contact.company_address">{{ contact.company_address }}</span>
           <span v-else-if="contact.address">{{ contact.address }}{{ contact.city ? ', ' + contact.city : '' }}</span>
-          <span v-if="contact.company_ico">IČO: {{ contact.company_ico }}<template v-if="contact.company_dic"> · DIČ: {{ contact.company_dic }}</template></span>
+          <span v-if="contact.company_ico">{{ t('legal.ico') }}: {{ contact.company_ico }}<template v-if="contact.company_dic"> · {{ t('legal.dic') }}: {{ contact.company_dic }}</template></span>
           <span v-if="contact.company_register">{{ contact.company_register }}</span>
-          <span v-if="contact.email">E-mail: <a :href="'mailto:' + contact.email">{{ contact.email }}</a></span>
-          <span v-if="contact.phones && contact.phones.length">{{ isEn ? 'Phone' : 'Telefón' }}: {{ contact.phones.map(p => p.number).join(', ') }}</span>
+          <span v-if="contact.email">{{ t('reservation.email') }}: <a :href="'mailto:' + contact.email">{{ contact.email }}</a></span>
+          <span v-if="contact.phones && contact.phones.length">{{ t('reservation.phone') }}: {{ contact.phones.map(p => p.number).join(', ') }}</span>
         </div>
 
         <rich-text :text="tr(doc.body)" />
 
         <div class="legal-links">
-          <router-link v-if="page !== 'terms'" to="/obchodne-podmienky/">{{ isEn ? 'Terms & conditions' : 'Obchodné podmienky' }}</router-link>
-          <router-link v-if="page !== 'privacy'" to="/ochrana-osobnych-udajov/">{{ isEn ? 'Privacy policy' : 'Ochrana osobných údajov' }}</router-link>
-          <router-link v-if="page !== 'cookies'" to="/cookies/">Cookies</router-link>
+          <router-link v-if="page !== 'terms'" to="/obchodne-podmienky/">{{ t('legal.terms') }}</router-link>
+          <router-link v-if="page !== 'privacy'" to="/ochrana-osobnych-udajov/">{{ t('legal.privacy') }}</router-link>
+          <router-link v-if="page !== 'cookies'" to="/cookies/">{{ t('titles.cookies') }}</router-link>
         </div>
       </div>
     </section>

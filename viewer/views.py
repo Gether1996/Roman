@@ -4,21 +4,45 @@ from datetime import datetime
 
 from django.conf import settings
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
-from django.http import JsonResponse
+from django.db.models import Q
+from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import CsrfViewMiddleware
 from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.utils.decorators import decorator_from_middleware
 from django.utils.translation import activate
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from Roman.backend_funcs.content import get_content
 from Roman.backend_funcs.system_config import reload_config
 from Roman.backend_funcs.audit import log_change, reservation_label
-from Roman.backend_funcs.emails import email_client, one_line, phone_link, term_parts
+from Roman.backend_funcs.emails import email_client, one_line, phone_link, service_names, term_parts
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, approve_waiting, check_approve_token, prepare_reservation_data
 from viewer.models import Reservation
 
 config = configparser.ConfigParser()
 logger = logging.getLogger(__name__)
+
+
+def page_language(request):
+    """The language chosen on the website. Without a session (no database) Slovak, so an error page always opens."""
+    try:
+        return 'en' if request.session.get('django_language') == 'en' else 'sk'
+    except Exception:
+        return 'sk'
+
+
+def error_page(request, status, sk, en, **context):
+    """`sk` and `en` are (heading, one sentence)."""
+    lang = page_language(request)
+    message, detail = en if lang == 'en' else sk
+    # Without the request: its context processors read the session
+    return HttpResponse(render_to_string('error.html', {'lang': lang, 'message': message, 'detail': detail, **context}), status=status)
+
+
+def page_not_found(request, exception=None):
+    return error_page(request, 404, ('Stránka sa nenašla', 'Adresa je nesprávna alebo stránka už neexistuje.'),
+                      ('Page not found', 'The address is wrong or the page no longer exists.'))
+
 
 def get_all_reservations_data(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
@@ -30,7 +54,6 @@ def get_all_reservations_data(request):
         'phone_number': request.GET.get('phone_number', ''),
         'date': request.GET.get('date', ''),
         'slot': request.GET.get('slot', ''),
-        'type': request.GET.get('type', ''),
         'worker': request.GET.get('worker', ''),
         'created_at': request.GET.get('created_at', ''),
         'special_request': request.GET.get('special_request', ''),
@@ -69,8 +92,10 @@ def get_all_reservations_data(request):
     if filters['worker']:
         all_reservations_obj = all_reservations_obj.filter(worker__icontains=filters['worker'])
 
-    if filters['type']:
-        all_reservations_obj = all_reservations_obj.filter(massage_name__icontains=filters['type'])
+    names = Q()  # more of them when an English page looks for the names it shows
+    for name in filter(None, request.GET.getlist('type')):
+        names |= Q(massage_name__icontains=name)
+    all_reservations_obj = all_reservations_obj.filter(names)
 
     if filters['special_request']:
         all_reservations_obj = all_reservations_obj.filter(special_request__icontains=filters['special_request'])
@@ -165,21 +190,17 @@ def _approve_page(request, reservation_id, token):
     try:
         reserv = Reservation.objects.get(id=reservation_id)
     except Reservation.DoesNotExist:
-        return render(request, 'error.html', {
-            'message': 'Rezervácia sa nenašla',
-            'detail': 'Mohla byť medzitým vymazaná.',
-            'show_admin_link': True,
-        }, status=404)
+        return error_page(request, 404, ('Rezervácia sa nenašla', 'Mohla byť medzitým vymazaná.'),
+                          ('Reservation not found', 'It may have been deleted meanwhile.'), show_admin_link=True)
 
     if not trusted and (token or reserv.consent_at is not None):  # without a token: legacy link from an older e-mail
-        return render(request, 'error.html', {
-            'message': 'Odkaz na schválenie neplatí',
-            'detail': 'Rezerváciu nájdete v prehľade rezervácií. Po prihlásení ju tam môžete schváliť.',
-            'show_admin_link': True,
-        }, status=403)
+        return error_page(request, 403, ('Odkaz na schválenie neplatí', 'Rezerváciu nájdete v prehľade rezervácií. Po prihlásení ju tam môžete schváliť.'),
+                          ('The approval link is not valid', 'You will find the reservation in the list. You can approve it there after signing in.'),
+                          show_admin_link=True)
 
     refused = getattr(request, 'csrf_refused', False)
-    context = {'just_approved': False}
+    lang = page_language(request)
+    context = {'lang': lang, 'just_approved': False}
     if request.method == 'POST' and not refused:
         context['just_approved'] = approve_waiting(reserv)
         if context['just_approved']:
@@ -196,7 +217,7 @@ def _approve_page(request, reservation_id, token):
         'unverified': refused and waiting,
         'past': reserv.datetime_to < datetime.now(),
         'term': term_parts(reserv.datetime_from, reserv.datetime_to, reserv.worker),
-        'service': one_line(reserv.massage_name) or 'Masáž',
+        'service': service_names(reserv.massage_name)[lang == 'en'],
         'has_email': bool(reserv.email),
         'client': {
             'name': one_line(reserv.name_surname),
@@ -214,9 +235,8 @@ def _approve_page(request, reservation_id, token):
 
 @ensure_csrf_cookie
 def vue_app(request):
-    language_code = request.session.get('django_language', 'sk')
-    if language_code not in ('sk', 'en'):
-        language_code = 'sk'
+    # The administration is only in Slovak
+    language_code = 'sk' if request.path.startswith('/sprava') else page_language(request)
     activate(language_code)
     meta = {'title': 'Masáže Vlčince', 'description': ''}
     try:

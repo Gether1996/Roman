@@ -57,7 +57,7 @@ def superuser_required(view):
 
 
 def error(message, status=400, **extra):
-    return JsonResponse({'status': 'error', 'message': message, 'message_sk': message, **extra}, status=status)
+    return JsonResponse({'status': 'error', 'message_sk': message, **extra}, status=status)
 
 
 def read_json(request):
@@ -576,7 +576,7 @@ def media_upload(request, kind):
         log_change(request, 'create', 'media', f'Nahrané obrázky ({"galéria" if kind == "gallery" else "poukážky"}): {len(created)} ks',
                    object_type=model.__name__, changes=[change('photo', 'Obrázok', '', item['src']) for item in created])
     return JsonResponse({'status': 'success' if created else 'error', 'items': created, 'errors': errors,
-                         'message': '; '.join(errors)}, status=200 if created else 400)
+                         'message_sk': '; '.join(errors)}, status=200 if created else 400)
 
 
 @superuser_required

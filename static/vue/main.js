@@ -1,6 +1,6 @@
 const { createApp, defineComponent, h, computed, watch } = Vue;
 
-import { store } from './store.js';
+import { store, tr } from './store.js';
 import { loadStyle } from './utils/assets.js';
 import { messages } from './messages.js';
 import { AppNavbar } from './components/AppNavbar.js';
@@ -54,16 +54,16 @@ const AdminLayout = () => Promise.all([import('./admin/AdminLayout.js'), ...ADMI
 
 const routes = [
   { path: '/', component: HomeView, meta: { title: null } },
-  { path: '/reservation/', component: ReservationView, meta: { title: { sk: 'Rezervácia', en: 'Reservation' } } },
-  { path: '/profile/', component: ProfileView, meta: { title: { sk: 'Môj profil', en: 'My profile' } } },
-  { path: '/nove-heslo/', component: NewPasswordView, meta: { title: { sk: 'Nové heslo', en: 'New password' } } },
-  { path: '/obchodne-podmienky/', component: LegalView, props: { page: 'terms' }, meta: { title: { sk: 'Obchodné podmienky', en: 'Terms' } } },
-  { path: '/ochrana-osobnych-udajov/', component: LegalView, props: { page: 'privacy' }, meta: { title: { sk: 'Ochrana osobných údajov', en: 'Privacy policy' } } },
-  { path: '/cookies/', component: LegalView, props: { page: 'cookies' }, meta: { title: { sk: 'Cookies', en: 'Cookies' } } },
+  { path: '/reservation/', component: ReservationView, meta: { title: 'titles.reservation' } },
+  { path: '/profile/', component: ProfileView, meta: { title: 'titles.profile' } },
+  { path: '/nove-heslo/', component: NewPasswordView, meta: { title: 'titles.newPassword' } },
+  { path: '/obchodne-podmienky/', component: LegalView, props: { page: 'terms' }, meta: { title: 'titles.terms' } },
+  { path: '/ochrana-osobnych-udajov/', component: LegalView, props: { page: 'privacy' }, meta: { title: 'titles.privacy' } },
+  { path: '/cookies/', component: LegalView, props: { page: 'cookies' }, meta: { title: 'titles.cookies' } },
   // Everyday admin pages (as before). The full web administration lives separately under /sprava.
-  { path: '/all_reservations/', component: AllReservationsView, meta: { title: { sk: 'Prehľad rezervácií', en: 'Reservations' } } },
-  { path: '/calendar_view_admin/', component: CalendarAdminView, meta: { title: { sk: 'Kalendár', en: 'Calendar' } } },
-  { path: '/settings_view/', component: () => import('./views/SettingsView.js').then((m) => m.SettingsView), meta: { title: { sk: 'Nastavenia', en: 'Settings' } } },
+  { path: '/all_reservations/', component: AllReservationsView, meta: { title: 'titles.reservations' } },
+  { path: '/calendar_view_admin/', component: CalendarAdminView, meta: { title: 'titles.calendar' } },
+  { path: '/settings_view/', component: () => import('./views/SettingsView.js').then((m) => m.SettingsView), meta: { title: 'titles.settings' } },
   {
     path: '/sprava',
     component: AdminLayout,
@@ -113,10 +113,9 @@ function updateTitle(route) {
   if (route.meta?.admin) {
     document.title = `${title || 'Administrácia'} · Správa webu`;
   } else if (title) {
-    document.title = `${typeof title === 'string' ? title : (title[store.language] || title.sk)} · ${siteName}`;
+    document.title = `${i18n.global.t(title)} · ${siteName}`;
   } else {
-    const seo = general.seo_title || {};
-    document.title = seo[store.language] || seo.sk || siteName;
+    document.title = tr(general.seo_title) || siteName;
   }
 }
 
@@ -131,7 +130,12 @@ const AppRoot = defineComponent({
     const route = VueRouter.useRoute();
     const isAdmin = computed(() => route.path.startsWith('/sprava'));
     watch(() => store.content?.texts, (texts) => applyTextOverrides(texts), { deep: true });
-    watch(() => store.language, () => updateTitle(route));
+    // Everything on the screen follows store.language; the administration is Slovak whatever the visitor has chosen
+    watch(() => [store.language, isAdmin.value], ([language, admin]) => {
+      i18n.global.locale.value = language;
+      document.documentElement.lang = admin ? 'sk' : language;
+      updateTitle(route);
+    }, { immediate: true });
     return { isAdmin };
   },
   template: `
@@ -182,9 +186,6 @@ store.bootstrap()
   .catch(() => null)
   .finally(() => {
     applyTextOverrides(store.content?.texts);
-    i18n.global.locale.value = store.language;
-    document.documentElement.lang = store.language;
     isReady = true;
-    updateTitle(router.currentRoute.value);
     app.mount('#app');
   });

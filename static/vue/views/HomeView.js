@@ -1,7 +1,8 @@
 const { defineComponent, ref, computed, onMounted } = Vue;
 const { useI18n } = VueI18n;
 
-import { fetchJSON } from '../utils/api.js';
+import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
+import { isoOf, plainDate } from '../utils/dates.js';
 import { store, tr, section, hasHomeSection, canBook, phonesOf } from '../store.js';
 import { phoneHref } from '../utils/formatters.js';
 import { rememberChoice } from '../utils/bookingChoice.js';
@@ -90,7 +91,7 @@ export const HomeView = defineComponent({
         return;
       }
       if (!form.consent) {
-        form.error = locale.value === 'en' ? 'Please agree to the publication of your review.' : 'Prosím, potvrďte súhlas so zverejnením hodnotenia.';
+        form.error = t('consent.reviewMissing');
         return;
       }
       form.loading = true;
@@ -101,9 +102,9 @@ export const HomeView = defineComponent({
         });
         reviewModalOpen.value = false;
         await loadHomepage();
-        await window.Swal.fire({ icon: 'success', title: t('home.reviewSuccess'), confirmButtonColor: '#0f7e7a' });
+        await window.Swal.fire({ icon: 'success', title: t('home.reviewSuccess'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
       } catch (error) {
-        form.error = error?.data?.error || error.message || 'Request failed.';
+        form.error = localizedBackendMessage(error.data, store.language, t('auth.failed'));
       } finally {
         form.loading = false;
       }
@@ -115,7 +116,13 @@ export const HomeView = defineComponent({
         confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), confirmButtonColor: '#b83b5e',
       });
       if (!result.isConfirmed) return;
-      await fetchJSON(`/delete_review/${id}/`, { method: 'DELETE' });
+      try {
+        await fetchJSON(`/delete_review/${id}/`, { method: 'DELETE' });
+      } catch (error) {
+        await window.Swal.fire({
+          icon: 'error', title: localizedBackendMessage(error.data, store.language, t('auth.failed')), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a',
+        });
+      }
       await loadHomepage();
     }
 
@@ -155,7 +162,7 @@ export const HomeView = defineComponent({
       store, t, locale, tr, S, loading, homepage, hero, general, contact, promo, therapists, techniqueList, techniqueMap, priceGroups,
       reviewWorkers, workerColor, selectedTechnique, selectedPhoto, activeTechnique, reviewModalOpen, reviewForm,
       openReviewModal, submitReview, deleteReview, scrollToHomeSection, hasHomeSection, leadsSomewhere, followTarget, isInternal,
-      bookLabel, startWith, canBook, phonesOf, phoneHref,
+      bookLabel, startWith, canBook, phonesOf, phoneHref, isoOf, plainDate,
     };
   },
   template: `
@@ -236,7 +243,7 @@ export const HomeView = defineComponent({
         </div>
         <div class="pricing-grid">
           <div v-if="priceGroups.services.length" class="glass-panel pricing-card" v-reveal>
-            <h3><i class="fa-solid fa-spa"></i> {{ locale === 'en' ? 'Massages' : 'Masáže' }}</h3>
+            <h3><i class="fa-solid fa-spa"></i> {{ t('home.massages') }}</h3>
             <div v-for="service in priceGroups.services" :key="service.id" class="pricing-row">
               <span>
                 {{ tr(service.name) }}
@@ -266,7 +273,7 @@ export const HomeView = defineComponent({
             <p v-if="tr(S('gallery').text)">{{ tr(S('gallery').text) }}</p>
           </div>
           <div class="media-grid">
-            <button v-for="photo in homepage.photos" :key="photo.id" class="media-card" v-reveal @click="selectedPhoto = photo.src" :aria-label="photo.alt">
+            <button v-for="photo in homepage.photos" :key="photo.id" class="media-card" v-reveal @click="selectedPhoto = photo.src" :aria-label="photo.alt || t('home.photo')">
               <img :src="photo.src" :alt="photo.alt" loading="lazy" />
             </button>
           </div>
@@ -281,7 +288,7 @@ export const HomeView = defineComponent({
         <div class="voucher-grid">
           <article v-for="voucher in homepage.vouchers" :key="voucher.id" class="voucher-card-modern glass-panel" v-reveal>
             <button class="voucher-image-button" @click="selectedPhoto = voucher.src">
-              <img :src="voucher.src" :alt="voucher.alt" loading="lazy" />
+              <img :src="voucher.src" :alt="voucher.alt || t('home.voucher')" loading="lazy" />
             </button>
             <p v-if="voucher.caption" class="voucher-caption">{{ voucher.caption }}</p>
             <a class="btn btn-secondary-soft voucher-download" :href="voucher.src" download>{{ tr(S('vouchers').download_label) || t('home.vouchersDownload') }}</a>
@@ -305,14 +312,14 @@ export const HomeView = defineComponent({
               <div class="review-topline">
                 <div>
                   <h3>{{ review.name_surname }}</h3>
-                  <p>{{ review.created_at.split(' ')[0] }}</p>
+                  <p>{{ plainDate(isoOf(review.created_at).slice(0, 10), locale) }}</p>
                 </div>
                 <span class="review-worker">{{ review.worker }}</span>
               </div>
               <div class="review-stars">
                 <i v-for="star in 5" :key="star" class="fa-star" :class="star <= review.stars ? 'fa-solid' : 'fa-regular'"></i>
               </div>
-              <p class="review-text">{{ locale === 'en' ? '“' : '„' }}{{ review.message }}{{ locale === 'en' ? '”' : '“' }}</p>
+              <p class="review-text">{{ t('legal.quote', { text: review.message }) }}</p>
               <button v-if="store.isSuperuser" class="review-delete-button" @click="deleteReview(review.id)" :aria-label="t('common.delete')">
                 <i class="fa-solid fa-trash"></i>
               </button>
@@ -421,10 +428,8 @@ export const HomeView = defineComponent({
           <label class="consent-check">
             <input type="checkbox" v-model="reviewForm.consent" />
             <span>
-              <template v-if="locale === 'en'">I agree that my name and review will be published on this website.
-                <router-link to="/ochrana-osobnych-udajov/" target="_blank">Privacy policy</router-link></template>
-              <template v-else>Súhlasím so zverejnením môjho mena a hodnotenia na tejto stránke.
-                <router-link to="/ochrana-osobnych-udajov/" target="_blank">Ochrana osobných údajov</router-link></template>
+              {{ t('consent.review') }}
+              <router-link to="/ochrana-osobnych-udajov/" target="_blank">{{ t('legal.privacy') }}</router-link>
             </span>
           </label>
           <p v-if="reviewForm.error" class="form-error">{{ reviewForm.error }}</p>

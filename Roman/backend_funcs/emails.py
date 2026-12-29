@@ -103,7 +103,7 @@ def contact_details(contact, worker=''):
     }
 
 
-def _service_names(massage_name):
+def service_names(massage_name):
     """(Slovak, English) name; the English one comes from the price list."""
     name = one_line(massage_name)
     if not name:
@@ -126,7 +126,7 @@ def build_reservation_email(kind, reservation, previous=None):
     short_name = name if len(name) <= MAX_NAME_IN_SUBJECT else name[:MAX_NAME_IN_SUBJECT - 1].rstrip() + '…'
     subject = one_line(texts['subject'].format(
         when=f'{DAYS_SHORT_SK[start.weekday()]} {start.day}. {start.month}. o {start:%H:%M}', worker=reservation.worker, name=short_name))
-    service, service_en = _service_names(reservation.massage_name)
+    service, service_en = service_names(reservation.massage_name)
     phone, email = one_line(reservation.phone_number), one_line(reservation.email)
     context = {
         **{key: texts.get(key) for key in ('state', 'heading', 'heading_en', 'lead', 'cancelled', 'unverified')},

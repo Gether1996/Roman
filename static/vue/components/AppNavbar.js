@@ -8,7 +8,7 @@ import { scrollToHomeSection } from '../utils/homeScroll.js';
 export const AppNavbar = defineComponent({
   name: 'AppNavbar',
   setup() {
-    const { t, locale } = useI18n();
+    const { t } = useI18n();
     const router = VueRouter.useRouter();
     const route = VueRouter.useRoute();
     const menuOpen = ref(false);
@@ -34,8 +34,7 @@ export const AppNavbar = defineComponent({
       try {
         await fetchJSON(`/switch_language/${language}/`, { method: 'POST' });
         store.language = language;
-        locale.value = language;
-        document.documentElement.lang = language;
+        store.notice = ''; // written in the previous one
       } catch (error) {
         window.Swal.fire({ icon: 'error', title: t('nav.languageFailed'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
       } finally {
@@ -202,9 +201,9 @@ export const AppNavbar = defineComponent({
                       <span>{{ t('nav.settings') }}</span>
                     </button>
                     <div class="user-menu-divider"></div>
-                    <a class="user-menu-item" href="/sprava" title="Texty, ceny, fotky, banner a ďalšie nastavenia webu">
+                    <a class="user-menu-item" href="/sprava" :title="t('nav.administrationHint')">
                       <i class="fa-solid fa-pen-to-square"></i>
-                      <span>{{ store.language === 'en' ? 'Website administration' : 'Správa webu' }}</span>
+                      <span>{{ t('nav.administration') }}</span>
                     </a>
                   </template>
                   <div class="user-menu-divider"></div>

@@ -2,9 +2,16 @@ const { computed, defineComponent, nextTick, reactive, ref, onBeforeUnmount, onM
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { store } from '../store.js';
+import { searchedMassages, store, storedMassage } from '../store.js';
 import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
+import { dateTime, isoOf, longDate, plainDate, shortDate, typedDate } from '../utils/dates.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
+
+// Stored in Slovak, so the values stay whatever the language of the page is; only the text is translated
+const STATUSES = [
+  ['', 'admin.all'], ['Čaká sa schválenie', 'admin.pending'], ['Schválená', 'admin.approved'], ['Zrušená', 'admin.cancelledLabel'],
+  ['Zrušená zákazníkom', 'admin.cancelledByClient'], ['Zrušená Masérom', 'admin.cancelledByTherapist'],
+];
 
 export const AllReservationsView = defineComponent({
   name: 'AllReservationsView',
@@ -77,6 +84,9 @@ export const AllReservationsView = defineComponent({
         order: order.value,
         ...(asCards.value ? { max_per_page: '20' } : {}),
       });
+      query.set('date', typedDate(filters.date));
+      query.delete('type');
+      searchedMassages(filters.type).forEach((name) => query.append('type', name));
 
       try {
         const data = await fetchJSON(`/get_all_reservations_data/?${query.toString()}`);
@@ -142,26 +152,18 @@ export const AllReservationsView = defineComponent({
       }
     }
 
-    function dayOf(reservation) {
-      const [day, month, year] = reservation.date.split('.');
-      return new Date(year, month - 1, day);
-    }
-
-    const weekday = (reservation) => dayOf(reservation).toLocaleDateString(locale.value, { weekday: 'short' });
-
-    /** "st 30. 12." – the year only when it could be mistaken */
-    function shortDay(reservation) {
-      const day = dayOf(reservation);
-      const far = Math.abs(day - new Date()) > 300 * 86400000;
-      return day.toLocaleDateString(locale.value === 'en' ? 'en-GB' : 'sk', {
-        weekday: 'short', day: 'numeric', month: locale.value === 'en' ? 'short' : 'numeric', ...(far ? { year: 'numeric' } : {}),
-      });
-    }
+    // "st 30. 12." – the year only when it could be mistaken
+    const weekday = (reservation) => shortDate(isoOf(reservation.date), locale.value).split(' ')[0];
+    const fullDay = (reservation) => plainDate(isoOf(reservation.date), locale.value);
+    const shortDay = (reservation) => (Math.abs(new Date(isoOf(reservation.date)) - new Date()) > 300 * 86400000
+      ? `${weekday(reservation)} ${fullDay(reservation)}` : shortDate(isoOf(reservation.date), locale.value));
+    const created = (reservation) => dateTime(isoOf(reservation.created_at), locale.value);
+    const massage = (reservation) => storedMassage(reservation.massage_name) || '–';
 
     const hours = (reservation) => reservation.slot.replace('-', ' – ');
     const noteLength = (r) => r.special_request.length + r.personal_note.length + r.cancellation_reason.length;
 
-    const describe = (reservation) => `${reservation.name_surname}, ${reservation.date} ${reservation.slot}`;
+    const describe = (reservation) => `${reservation.name_surname}, ${longDate(isoOf(reservation.date), locale.value)}, ${hours(reservation)}`;
 
     async function showFailure(error) {
       loadReservations(pagination.current_page);
@@ -226,10 +228,11 @@ export const AllReservationsView = defineComponent({
       }
 
       try {
-        await fetchJSON('/delete_reservation/', {
+        const response = await fetchJSON('/delete_reservation/', {
           method: 'DELETE',
           body: JSON.stringify({ id: reservation.id }),
         });
+        if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response });
         loadReservations(pagination.current_page);
       } catch (error) {
         showFailure(error);
@@ -253,10 +256,11 @@ export const AllReservationsView = defineComponent({
       }
 
       try {
-        await fetchJSON('/add_personal_note/', {
+        const response = await fetchJSON('/add_personal_note/', {
           method: 'POST',
           body: JSON.stringify({ id: reservation.id, note: result.value || '' }),
         });
+        if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response });
         loadReservations(pagination.current_page);
       } catch (error) {
         showFailure(error);
@@ -265,7 +269,7 @@ export const AllReservationsView = defineComponent({
 
     async function promptResend(reservation) {
       if (!reservation.email) {
-        window.Swal.fire({ icon: 'info', title: t('admin.resendNoEmail'), confirmButtonColor: '#0f7e7a' });
+        window.Swal.fire({ icon: 'info', title: t('admin.resendNoEmail'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
         return;
       }
       const result = await window.Swal.fire({
@@ -288,6 +292,7 @@ export const AllReservationsView = defineComponent({
         window.Swal.fire({
           icon: 'success',
           title: localizedBackendMessage(response, store.language, t('common.confirm')),
+          confirmButtonText: t('common.close'),
           confirmButtonColor: '#0f7e7a',
         });
       } catch (error) {
@@ -340,6 +345,7 @@ export const AllReservationsView = defineComponent({
     });
 
     return {
+      STATUSES,
       store,
       loading,
       reservations,
@@ -368,6 +374,9 @@ export const AllReservationsView = defineComponent({
       clearFilters,
       goToPage,
       weekday,
+      fullDay,
+      created,
+      massage,
       phoneHref,
       isCancelledRes,
       describe,
@@ -429,7 +438,7 @@ export const AllReservationsView = defineComponent({
             </button>
             <template v-if="!onPhone || filtersOpen">
               <div class="res-date-field">
-                <input v-model.trim="filters.date" type="text" autocomplete="off" placeholder="DD.MM.YYYY" :aria-label="t('admin.date')" />
+                <input v-model.trim="filters.date" type="text" autocomplete="off" :placeholder="t('admin.datePlaceholder')" :aria-label="t('admin.date')" />
                 <span class="res-date-pick">
                   <i class="fa-solid fa-calendar-days" aria-hidden="true"></i>
                   <input type="date" :value="pickedDate" :aria-label="t('admin.pickDate')" @input="pickDate" @click="openDatePicker" />
@@ -446,12 +455,7 @@ export const AllReservationsView = defineComponent({
             <label class="field">
               <span>{{ t('admin.status') }}</span>
               <select v-model="filters.status">
-                <option value="">{{ t('admin.all') }}</option>
-                <option value="Čaká sa schválenie">{{ t('admin.pending') }}</option>
-                <option value="Schválená">{{ t('admin.approved') }}</option>
-                <option value="Zrušená">{{ t('admin.cancelledLabel') }}</option>
-                <option value="Zrušená zákazníkom">{{ t('admin.cancelledByClient') }}</option>
-                <option value="Zrušená Masérom">{{ t('admin.cancelledByTherapist') }}</option>
+                <option v-for="[value, label] in STATUSES" :key="value" :value="value">{{ t(label) }}</option>
               </select>
             </label>
             <label class="field">
@@ -503,12 +507,12 @@ export const AllReservationsView = defineComponent({
           <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-phone': onPhone, 'is-pending': resStatusClass(r) === 'status-pending', 'is-cancelled': isCancelledRes(r) }">
             <div class="res-card-head">
               <p v-if="onPhone" class="res-card-when"><strong><span class="res-card-weekday">{{ shortDay(r) }}</span> {{ hours(r) }}</strong></p>
-              <p v-else class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ r.date }}</strong> <span>{{ hours(r) }}</span></p>
+              <p v-else class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ fullDay(r) }}</strong> <span>{{ hours(r) }}</span></p>
               <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
             </div>
             <div>
               <h2 class="res-card-name"><router-link :to="'/sprava/rezervacie/' + r.id" :title="t('admin.editReservation')">{{ r.name_surname }}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></router-link></h2>
-              <p class="res-card-service"><span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>{{ r.worker }} · {{ r.massage_name || '-' }}</p>
+              <p class="res-card-service"><span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>{{ r.worker }} · {{ massage(r) }}</p>
               <p v-if="onPhone && !opened.has(r.id) && noteLength(r)" class="res-card-hint"><i class="fa-regular fa-comment" aria-hidden="true"></i> {{ [r.special_request, r.personal_note, r.cancellation_reason].filter(Boolean).join(' · ') }}</p>
             </div>
             <div v-if="onPhone && r.status === 'Čaká sa schválenie'" class="res-card-decide">
@@ -539,7 +543,7 @@ export const AllReservationsView = defineComponent({
                   <button v-if="canResend(r)" type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
                 </div>
                 <div class="res-card-foot">
-                  <span class="res-created-label">{{ t('profile.created') }} {{ r.created_at.slice(0, 16) }}</span>
+                  <span class="res-created-label">{{ t('profile.created') }} {{ created(r) }}</span>
                   <button type="button" class="res-card-delete" @click="promptDelete(r)"><i class="fa-solid fa-trash" aria-hidden="true"></i>{{ t('common.delete') }}</button>
                 </div>
               </div>
@@ -552,13 +556,16 @@ export const AllReservationsView = defineComponent({
           <table class="res-table" :aria-busy="loading">
             <thead>
               <tr>
-                <th class="col-date">{{ t('admin.date') }}<br><input v-model.trim="filters.date" class="th-filter" placeholder="DD.MM.YYYY" /></th>
+                <th class="col-date">{{ t('admin.date') }}<br><input v-model.trim="filters.date" class="th-filter" :placeholder="t('admin.datePlaceholder')" /></th>
                 <th class="col-time">{{ t('admin.time') }}<br><input v-model.trim="filters.slot" class="th-filter" placeholder="HH:MM" /></th>
                 <th class="col-worker">{{ t('admin.worker') }}<br><input v-model.trim="filters.worker" class="th-filter" placeholder="Roman / Evka" /></th>
                 <th class="col-name">{{ t('admin.name') }}<br><input v-model.trim="filters.name_surname" class="th-filter" :placeholder="t('admin.name')" /></th>
                 <th class="col-service">{{ t('admin.service') }}<br><input v-model.trim="filters.type" class="th-filter" :placeholder="t('admin.service')" /></th>
-                <th class="col-contact">{{ t('admin.contact') }}<br><input v-model.trim="filters.phone_number" class="th-filter" :placeholder="t('admin.phonePlaceholder')" /></th>
-                <th class="col-status">{{ t('admin.status') }}<br><input v-model.trim="filters.status" class="th-filter" :placeholder="t('admin.status')" /></th>
+                <th class="col-contact">{{ t('admin.contact') }}<br><input v-model.trim="filters.phone_number" class="th-filter" :placeholder="t('admin.phone')" /></th>
+                <th class="col-status">{{ t('admin.status') }}<br>
+                  <select v-model="filters.status" class="th-filter" :aria-label="t('admin.status')">
+                    <option v-for="[value, label] in STATUSES" :key="value" :value="value">{{ t(label) }}</option>
+                  </select></th>
                 <th>{{ t('admin.notes') }}</th>
                 <th class="col-actions">{{ t('admin.actions') }}</th>
               </tr>
@@ -571,7 +578,7 @@ export const AllReservationsView = defineComponent({
                 </td>
               </tr>
               <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': isCancelledRes(r), 'row-pending': resStatusClass(r) === 'status-pending' }">
-                <td class="td-date"><strong>{{ r.date }}</strong></td>
+                <td class="td-date"><strong>{{ fullDay(r) }}</strong></td>
                 <td class="td-time">{{ hours(r) }}</td>
                 <td>
                   <span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>
@@ -579,9 +586,9 @@ export const AllReservationsView = defineComponent({
                 </td>
                 <td>
                   <router-link class="td-name" :to="'/sprava/rezervacie/' + r.id" :title="t('admin.editReservation')">{{ r.name_surname }}</router-link>
-                  <div class="td-sub" :title="t('profile.created')">{{ r.created_at.slice(0, 16) }}</div>
+                  <div class="td-sub" :title="t('profile.created')">{{ created(r) }}</div>
                 </td>
-                <td>{{ r.massage_name || '-' }}</td>
+                <td>{{ massage(r) }}</td>
                 <td>
                   <div v-if="r.phone_number" class="td-contact"><i class="fa-solid fa-phone td-icon"></i>{{ r.phone_number }}</div>
                   <div v-if="r.email" class="td-contact"><i class="fa-solid fa-envelope td-icon"></i><span>{{ r.email }}</span></div>

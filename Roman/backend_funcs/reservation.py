@@ -5,7 +5,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
-from django.utils.translation import gettext_lazy as _
 from django.core import signing
 from Roman.backend_funcs.system_config import load_config
 from Roman.backend_funcs.audit import change, diff_dicts, diff_snapshots, log_change, reservation_label, reservation_snapshot, RESERVATION_FIELDS, SECTION_LABELS, config_label
@@ -278,8 +277,8 @@ def create_reservation(request):
                 return JsonResponse({
                     'status': 'error',
                     'error_code': 'INVALID_EMAIL',
-                    'message_sk': 'Neplatný formát emailu',
-                    'message_en': 'Invalid email format'
+                    'message_sk': 'Neplatný formát e-mailu',
+                    'message_en': 'Invalid e-mail format'
                 }, status=400)
         
         # Validate date format
@@ -344,8 +343,8 @@ def create_reservation(request):
             return JsonResponse({
                 'status': 'error',
                 'error_code': 'INVALID_WORKER',
-                'message_sk': f'Neplatný masér. Povolené hodnoty: {", ".join(valid_workers)}',
-                'message_en': f'Invalid worker. Allowed values: {", ".join(valid_workers)}'
+                'message_sk': f'Neplatný terapeut. Povolené hodnoty: {", ".join(valid_workers)}',
+                'message_en': f'Invalid therapist. Allowed values: {", ".join(valid_workers)}'
             }, status=400)
         
         # Check if date is not in the past
@@ -542,23 +541,23 @@ def check_available_slots(request):
         try:
             json_data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
-            return JsonResponse({'status': 'error', 'message': 'Invalid JSON.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát dát.', 'message_en': 'Invalid data format.'}, status=400)
 
         worker = json_data.get('worker')
         if worker not in ('Roman', 'Evka'):
-            return JsonResponse({'status': 'error', 'message': 'Invalid worker.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný terapeut.', 'message_en': 'Invalid therapist.'}, status=400)
 
         selected_date_str = json_data.get('selectedDate', '')
         try:
             selected_date = datetime.strptime(selected_date_str, '%Y-%m-%d').date()
         except (ValueError, TypeError):
-            return JsonResponse({'status': 'error', 'message': 'Invalid date format. Expected YYYY-MM-DD.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný dátum.', 'message_en': 'Invalid date.'}, status=400)
 
         weekday_name = selected_date.strftime('%A')
 
         section = 'settings-roman' if worker == 'Roman' else 'settings-evka'
         if section not in config:
-            return JsonResponse({'status': 'error', 'message': 'Server configuration missing.'}, status=503)
+            return JsonResponse({'status': 'error', 'message_sk': 'Na serveri chýbajú nastavenia.', 'message_en': 'The settings are missing on the server.'}, status=503)
         worker_config = config[section]
 
         # If the day is not a working day (or the hours aren't configured), there
@@ -646,17 +645,17 @@ def check_available_slots(request):
 
             current_time = next_time
         return JsonResponse({'status': 'success', 'available_slots': available_slots})
-    return JsonResponse({'status': 'error'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def check_available_slots_ahead(request, worker):
     if request.method == 'GET':
         if worker not in ('Roman', 'Evka'):
-            return JsonResponse({'status': 'error', 'message': 'Invalid worker.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný terapeut.', 'message_en': 'Invalid therapist.'}, status=400)
 
         config = load_config()
 
         if 'settings-roman' not in config or 'settings-evka' not in config:
-            return JsonResponse({'status': 'error', 'message': 'Server configuration missing.'}, status=503)
+            return JsonResponse({'status': 'error', 'message_sk': 'Na serveri chýbajú nastavenia.', 'message_en': 'The settings are missing on the server.'}, status=503)
 
         now = datetime.now()
         today = now.date()
@@ -773,13 +772,13 @@ def check_available_slots_ahead(request, worker):
 
             # 4) Format event title for modern display
             if available_slots_count == 1:
-                possible = _('voľný')
+                possible = 'voľný'
                 possible_en = 'available'
             elif 2 <= available_slots_count <= 4:
-                possible = _('voľné')
+                possible = 'voľné'
                 possible_en = 'available'
             else:
-                possible = _('voľných')
+                possible = 'voľných'
                 possible_en = 'available'
 
             if available_slots_count > 0:
@@ -800,34 +799,34 @@ def check_available_slots_ahead(request, worker):
                 })
 
         return JsonResponse({'status': 'success', 'events': events})
-    return JsonResponse({'status': 'error'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def check_available_durations(request, worker):
     if request.method == 'POST':
         if worker not in ('Roman', 'Evka'):
-            return JsonResponse({'status': 'error', 'message': 'Invalid worker.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný terapeut.', 'message_en': 'Invalid therapist.'}, status=400)
 
         config = load_config()
         try:
             json_data = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):
-            return JsonResponse({'status': 'error', 'message': 'Invalid JSON.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát dát.', 'message_en': 'Invalid data format.'}, status=400)
 
         selected_date_str = json_data.get('pickedDateGeneralData', '')
         time_slot_start_str = json_data.get('timeSlot', '')
         try:
             selected_date = datetime.strptime(selected_date_str, '%Y-%m-%d').date()
         except (ValueError, TypeError):
-            return JsonResponse({'status': 'error', 'message': 'Invalid date format. Expected YYYY-MM-DD.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný dátum.', 'message_en': 'Invalid date.'}, status=400)
         try:
             time_slot_start = datetime.strptime(time_slot_start_str, '%H:%M').time()
         except (ValueError, TypeError):
-            return JsonResponse({'status': 'error', 'message': 'Invalid time format. Expected HH:MM.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný čas.', 'message_en': 'Invalid time.'}, status=400)
         weekday_name = selected_date.strftime('%A')
 
         section = 'settings-roman' if worker == 'Roman' else 'settings-evka'
         if section not in config:
-            return JsonResponse({'status': 'error', 'message': 'Server configuration missing.'}, status=503)
+            return JsonResponse({'status': 'error', 'message_sk': 'Na serveri chýbajú nastavenia.', 'message_en': 'The settings are missing on the server.'}, status=503)
         worker_config = config[section]
         starting_hour_str = worker_config.get(f'{weekday_name}_starting_hour')
         ending_hour_str = worker_config.get(f'{weekday_name}_ending_hour')
@@ -880,7 +879,7 @@ def check_available_durations(request, worker):
                 available_durations.append(duration)
 
         return JsonResponse({'status': 'success', 'available_durations': available_durations})
-    return JsonResponse({'status': 'error'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def cancellation_message(value):
     """Text for the other side of a cancellation -> (text, error response). Too long is refused, never cut."""
@@ -893,7 +892,7 @@ def cancellation_message(value):
 def deactivate_reservation(request):
     if request.method == 'DELETE':
         if not request.user.is_authenticated:
-            return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'Not authenticated.'}, status=401)
+            return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'You are not signed in.'}, status=401)
         json_data = json.loads(request.body)
         try:
             reservation = Reservation.objects.get(id=json_data.get('reservation_id'))
@@ -915,10 +914,10 @@ def deactivate_reservation(request):
                        changes=diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS))
 
             send_reservation_email('cancelled_by_client', reservation)
-            return JsonResponse({'status': 'success', 'message': _('Rezervácia úspešne zrušená.')})
+            return JsonResponse({'status': 'success', 'message_sk': 'Rezervácia je zrušená.', 'message_en': 'The reservation is cancelled.'})
         except Reservation.DoesNotExist:
-            return JsonResponse({'status': 'error', 'message': _('Rezervácia sa nenašla.')})
-    return JsonResponse({'status': 'error', 'message': _('Zlý request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def approve_waiting(reservation):
     """The only way to approve: in one step and only while it still waits -> True when it was this call that approved it.
@@ -949,8 +948,8 @@ def approve_reservation(request):
 
             return JsonResponse({'status': 'success', 'client_email': email_client('confirmed', reservation)})
         except Reservation.DoesNotExist:
-            return JsonResponse({'status': 'error'})
-    return JsonResponse({'status': 'error', 'message': _('Zlý request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def resend_confirmation(request):
     """Admin action: re-send the confirmation e-mail (with the Google Calendar
@@ -1004,8 +1003,8 @@ def deactivate_reservation_by_admin(request):
 
             return JsonResponse({'status': 'success', 'client_email': email_client('cancelled', reservation)})
         except Reservation.DoesNotExist:
-            return JsonResponse({'status': 'error'})
-    return JsonResponse({'status': 'error', 'message': _('Zlý request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def delete_reservation(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
@@ -1020,8 +1019,8 @@ def delete_reservation(request):
                        changes=[change(k, RESERVATION_FIELDS[k], v, '') for k, v in snapshot.items() if v])
             return JsonResponse({'status': 'success'})
         except Reservation.DoesNotExist:
-            return JsonResponse({'status': 'error'})
-    return JsonResponse({'status': 'error', 'message': _('Zlý request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 def add_personal_note(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
@@ -1039,5 +1038,5 @@ def add_personal_note(request):
             return JsonResponse({'status': 'success'})
 
         except Reservation.DoesNotExist:
-            return JsonResponse({'status': 'error'})
-    return JsonResponse({'status': 'error', 'message': _('Zlý request')})
+            return JsonResponse({'status': 'error', 'message_sk': 'Rezervácia sa nenašla.', 'message_en': 'Reservation not found.'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})

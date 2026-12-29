@@ -47,6 +47,65 @@ export const DAY_KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday',
 /** Which form a number needs: days.count.one / few / many ("1 deň", "3 dni", "5 dní"; in English few = many). */
 export const pluralForm = (n) => (n === 1 ? 'one' : n >= 2 && n <= 4 ? 'few' : 'many');
 
+// ---- Texts of dates, the same everywhere: the day before the month, no zeros in front, the time in 24 hours.
+
+function part(iso, lang, options) {
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'sk-SK', { timeZone: 'UTC', ...options }).format(new Date(asUTC(iso)));
+}
+
+export const monthName = (iso, lang, style = 'long') => part(iso, lang, { month: style });
+
+/** 'štvrtok 31. 12.' / 'Thursday 31 December' */
+export function dayDate(iso, lang) {
+  if (!iso) return '';
+  const [, month, day] = iso.split('-').map(Number);
+  const weekday = part(iso, lang, { weekday: 'long' });
+  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang)}` : `${weekday} ${day}. ${month}.`;
+}
+
+/** 'štvrtok 31. 12. 2026' / 'Thursday 31 December 2026' */
+export const longDate = (iso, lang) => (iso ? `${dayDate(iso, lang)} ${iso.slice(0, 4)}` : '');
+
+/** '31. 12. 2026' / '31 Dec 2026' */
+export function plainDate(iso, lang) {
+  const [year, month, day] = iso.split('-').map(Number);
+  return lang === 'en' ? `${day} ${monthName(iso, lang, 'short')} ${year}` : `${day}. ${month}. ${year}`;
+}
+
+/** 'št 31. 12.' / 'Thu 31 Dec' */
+export function shortDate(iso, lang) {
+  if (!iso) return '';
+  const [, month, day] = iso.split('-').map(Number);
+  const weekday = part(iso, lang, { weekday: 'short' });
+  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang, 'short')}` : `${weekday} ${day}. ${month}.`;
+}
+
+/** Names of the days for the calendar header, Monday first. */
+export function weekdayNames(lang) {
+  return [0, 1, 2, 3, 4, 5, 6].map((day) => part(addDaysISO('2024-01-01', day), lang, { weekday: 'short' }));
+}
+
+/** 'DD.MM.YYYY HH:MM:SS' of the older addresses -> 'YYYY-MM-DDTHH:MM' */
+export function isoOf(text) {
+  const [day, time = ''] = String(text || '').split(' ');
+  const iso = day.split('.').reverse().join('-');
+  return time ? `${iso}T${time.slice(0, 5)}` : iso;
+}
+
+/** What somebody types into a date filter as the server has it ("DD.MM.YYYY"), also a part of it: "5. 1. 2027" and "5 Jan 2027" -> "05.01.2027". */
+export function typedDate(text) {
+  return String(text || '')
+    .replace(/(\d{1,2})\s*([a-z]{3})[a-z]*\.?/i, (all, day, month) => {
+      const index = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(month.toLowerCase());
+      return index % 3 ? all : `${day}.${index / 3 + 1}.`;
+    })
+    .replace(/\s/g, '')
+    .replace(/(^|\D)(\d)(?=\.)/g, (all, before, digit) => `${before}0${digit}`);
+}
+
+/** '31. 12. 2026 9:05' / '31 Dec 2026 9:05' of 'YYYY-MM-DDTHH:MM' */
+export const dateTime = (iso, lang) => `${plainDate(iso.slice(0, 10), lang)} ${Number(iso.slice(11, 13))}:${iso.slice(14, 16)}`;
+
 /** Day or period with the days of the week: "st 10. – pi 12. 2. 2027", "Wed 10 – Fri 12 Feb 2027".
  *  `t(key)` translates, `lang` is sk or en. Only the dash may break the line. */
 export function formatPeriod(from, to, t, lang) {
@@ -55,8 +114,7 @@ export function formatPeriod(from, to, t, lang) {
     const [year, month, day] = iso.split('-').map(Number);
     const name = t(`days.short.${DAY_KEYS[weekdayIndex(iso)]}`);
     if (lang === 'en') {
-      const monthName = new Date(Date.UTC(2024, month - 1, 1)).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
-      return nbsp(`${name} ${day}${withMonth ? ` ${monthName}` : ''}${withYear ? ` ${year}` : ''}`);
+      return nbsp(`${name} ${day}${withMonth ? ` ${monthName(iso, lang, 'short')}` : ''}${withYear ? ` ${year}` : ''}`);
     }
     return nbsp(`${name.toLowerCase()} ${day}.${withMonth ? ` ${month}.` : ''}${withYear ? ` ${year}` : ''}`);
   };

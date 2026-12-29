@@ -29,7 +29,7 @@ def find_account(email):
 
 def _email_taken():
     return JsonResponse({'status': 'error', 'error_code': 'EMAIL_EXISTS', 'message_sk': 'S týmto e-mailom už účet existuje.',
-                         'message_en': 'There is already an account with this email.'}, status=400)
+                         'message_en': 'There is already an account with this e-mail.'}, status=400)
 
 
 def login_api(request):
@@ -42,7 +42,7 @@ def login_api(request):
         email = json_data.get('email', '').strip()
         password = json_data.get('password', '')
         if not email or not password:
-            return JsonResponse({'status': 'error', 'message_sk': 'Zadajte email a heslo.', 'message_en': 'Please provide email and password.'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Zadajte e-mail a heslo.', 'message_en': 'Please enter your e-mail and password.'}, status=400)
         account = find_account(email)
         if account:
             user = authenticate(request, email=account.email, password=password)
@@ -54,8 +54,8 @@ def login_api(request):
             else:
                 return JsonResponse({'status': 'error', 'error_code': 'WRONG_PASSWORD', 'message_sk': 'Nesprávne heslo.', 'message_en': 'Incorrect password.'}, status=400)
         else:
-            return JsonResponse({'status': 'error', 'error_code': 'NO_ACCOUNT', 'message_sk': 'Účet s týmto e-mailom neexistuje.', 'message_en': 'There is no account with this email.'}, status=400)
-    return JsonResponse({'status': 'error', 'message_sk': 'Zlý request.', 'message_en': 'Bad request.'}, status=405)
+            return JsonResponse({'status': 'error', 'error_code': 'NO_ACCOUNT', 'message_sk': 'Účet s týmto e-mailom neexistuje.', 'message_en': 'There is no account with this e-mail.'}, status=400)
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'}, status=405)
 
 
 def logout(request):
@@ -85,11 +85,11 @@ def registration(request):
             # Validate email format
             email_pattern = r'^[^\s@]+@[^\s@]+\.[^\s@]+$'
             if not re.match(email_pattern, email):
-                return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát emailu.', 'message_en': 'Invalid email format.'}, status=400)
+                return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát e-mailu.', 'message_en': 'Invalid e-mail format.'}, status=400)
 
             # The database refuses longer values
             if len(email) > 254:
-                return JsonResponse({'status': 'error', 'message_sk': 'E-mail je príliš dlhý.', 'message_en': 'Email is too long.'}, status=400)
+                return JsonResponse({'status': 'error', 'message_sk': 'E-mail je príliš dlhý.', 'message_en': 'The e-mail is too long.'}, status=400)
             if len(name) > 30 or len(surname) > 30:
                 return JsonResponse({'status': 'error', 'message_sk': 'Meno a priezvisko môžu mať najviac 30 znakov.', 'message_en': 'First name and surname can have at most 30 characters each.'}, status=400)
             if len(phone_number) > 30:
@@ -128,7 +128,7 @@ def registration(request):
             logging.getLogger(__name__).error('Registration failed: %s', e)
             return JsonResponse({'status': 'error', 'message_sk': 'Registrácia zlyhala. Skúste to prosím znova.', 'message_en': 'Registration failed. Please try again.'}, status=500)
 
-    return JsonResponse({'status': 'error', 'message_sk': 'Zlý request.', 'message_en': 'Bad request.'}, status=405)
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'}, status=405)
 
 
 def delete_saved_person(request):
@@ -143,9 +143,9 @@ def delete_saved_person(request):
                 log_change(request, 'delete', 'client', f'Odstránený uložený klient: {person.name_surname}', obj=person)
                 person.delete()
         except (ValueError, KeyError, TypeError):
-            return JsonResponse({'status': 'error'}, status=400)
+            return JsonResponse({'status': 'error', 'message_sk': 'Neplatný formát dát.', 'message_en': 'Invalid data format.'}, status=400)
         return JsonResponse({'status': 'success'})
-    return JsonResponse({'status': 'error'})
+    return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'})
 
 
 def delete_account(request):
@@ -153,9 +153,9 @@ def delete_account(request):
     kept (needed for the salon's records) but detached from the account."""
     from viewer.models import Reservation
     if not request.user.is_authenticated:
-        return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'Not authenticated.'}, status=401)
+        return JsonResponse({'status': 'error', 'message_sk': 'Nie ste prihlásený.', 'message_en': 'You are not signed in.'}, status=401)
     if request.method != 'POST':
-        return JsonResponse({'status': 'error', 'message_sk': 'Zlý request.', 'message_en': 'Bad request.'}, status=405)
+        return JsonResponse({'status': 'error', 'message_sk': 'Nesprávna metóda.', 'message_en': 'Invalid method.'}, status=405)
     if request.user.is_superuser:
         return JsonResponse({'status': 'error', 'message_sk': 'Administrátorský účet nie je možné zrušiť týmto spôsobom.',
                              'message_en': 'Admin accounts cannot be deleted this way.'}, status=400)

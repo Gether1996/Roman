@@ -2,7 +2,7 @@
 const { reactive } = Vue;
 
 import { fetchJSON, getCookie } from '../utils/api.js';
-import { addDaysISO, todayISO, weekdayIndex } from '../utils/dates.js';
+import { addDaysISO, pluralForm, todayISO, weekdayIndex } from '../utils/dates.js';
 
 export * from '../utils/dates.js';
 
@@ -56,10 +56,7 @@ export function isMonthDayActive(from, to, today = todayISO()) {
 
 /** Slovak plural: plural(3, 'rezervácia', 'rezervácie', 'rezervácií') */
 export function plural(n, one, few, many) {
-  const abs = Math.abs(n);
-  if (abs === 1) return one;
-  if (abs >= 2 && abs <= 4) return few;
-  return many;
+  return { one, few, many }[pluralForm(Math.abs(n))];
 }
 
 export function formatPrice(value) {
@@ -78,7 +75,7 @@ export function minutesLabel(min) {
 export function errorMessage(error, fallback = 'Niečo sa nepodarilo. Skúste to prosím znova.') {
   const data = error?.data;
   if (data && typeof data === 'object') {
-    return data.message_sk || data.message || data.error || fallback;
+    return data.message_sk || fallback;
   }
   if (error?.status === 403) return 'Nemáte oprávnenie. Prihláste sa prosím znova.';
   return fallback;

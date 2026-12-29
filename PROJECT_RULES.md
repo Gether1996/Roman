@@ -119,19 +119,26 @@ TIME_ZONE = 'UTC'
 - **Default language: Slovak (`sk`)**.
 - **English** is the only additional language.
 - Language is stored in the session: `request.session['django_language']`.
-- Language activation: `from django.utils.translation import activate; activate(language_code)`.
-- Every view that renders a page calls `activate(language_code)` from the session before rendering.
-- Translations are in `locale/en/LC_MESSAGES/django.po` (compile with `makemessages` / `compilemessages`).
-- Templates use `{% load i18n %}` and `{% trans '...' %}` / `{% blocktrans %}`.
-- The `language_code` context variable is injected by `viewer/context_processors.py` into every template.
-- JavaScript receives `language_code` and `isEnglish` via inline `<script>` in `base.html`.
-- API responses that include messages must provide **both** `message_sk` and `message_en` keys so JS can display the correct language.
-- The language switch endpoint is `POST /switch_language/<language_code>/`.
+- The language is the same everywhere: the Vue app (`store.language`), the page behind the link in the salon's e-mail, errors and 404 (`page_language()` in `viewer/views.py`).
+  It stays after signing in and out. The first visit is Slovak. `/sprava/` is only in Slovak, also `<html lang>`.
+- The language switch endpoint is `POST /switch_language/<language_code>/`. Everything on the screen changes at once without a reload, so texts of errors and results are
+  stored as keys (or functions) and translated when shown, never as a finished text.
 
-Vue: texts are in `static/vue/messages.js`, the same keys in both languages. Weekdays come from `days.long.*` / `days.short.*`, numbers of days from `days.count.*` with `pluralForm()`, dates from
-`formatPeriod()` in `static/vue/utils/dates.js` ("st 10. – pi 12. 2. 2027", "Wed 10 – Fri 12 Feb 2027"). `/sprava/` stays Slovak, shared components get `lang="sk"` there.
+Where the texts are:
+- **Vue:** every text of the public web and the everyday admin pages (also `aria-label`, `title`, `placeholder`, `alt`, tab titles) is in `static/vue/messages.js`, the same keys in both languages.
+  No `locale === 'en' ? … : …` in views. A sentence with links uses `<i18n-t>` (see `consent.*`). Text written by the salon goes through `tr()`: without English it shows the Slovak one.
+- **Server:** every answer to a person has `message_sk` and `message_en`, no single `message`. `admin_api.py` has only `message_sk`. `localizedBackendMessage()` picks one, or the given fallback.
+- **Templates outside Vue:** `{% load bilingual %}` and `{% say 'Slovensky' 'English' %}` by `lang` in the context. The old `{% trans %}` / `django.po` pages are not used any more.
+- E-mails to clients are Slovak with an English summary (section 11).
 
-**Rule:** Every user-facing string must be wrapped in `{% trans %}` in templates and `_()` / `gettext_lazy` in Python code.
+Dates and numbers have one place, `static/vue/utils/dates.js`: `longDate` "štvrtok 14. 1. 2027" / "Thursday 14 January 2027", `plainDate` "14. 1. 2027" / "14 Jan 2027", `shortDate`, `dateTime`,
+`formatPeriod` "st 10. – pi 12. 2. 2027" / "Wed 10 – Fri 12 Feb 2027". The day goes before the month, the time has 24 hours. Do not use `toLocaleDateString('en')`, it is American.
+Numbers of things use `pluralForm()` (1 deň, 2 dni, 5 dní).
+
+Stored values stay Slovak whatever the language: `Reservation.status` and `massage_name` are compared as keys. Only the shown text is translated: the status by the list `STATUSES` in
+`AllReservationsView.js`, the massage by `massageName()` / `storedMassage()` in `store.js` (the English name from the price list). Searching for "massage" sends the stored names (`type` more than once).
+
+`LanguageTests` fails on a missing pair, a used key that does not exist, a Slovak text outside the dictionary and an answer without both languages.
 
 ---
 
@@ -162,7 +169,7 @@ Vue: texts are in `static/vue/messages.js`, the same keys in both languages. Wee
 - Two roles:
   - **Regular user** — can view their profile and cancel their own reservations.
   - **Superuser (admin)** — can access `settings_view`, `all_reservations`, `calendar_view_admin`; can create reservations directly (auto-approved); can approve/reject/delete reservations; can manage turned-off days and schedule.
-- Pages that require auth check `request.user.is_authenticated` then `request.user.is_superuser`, rendering `error.html` with a translated message on failure.
+- Pages that require auth check `request.user.is_authenticated` then `request.user.is_superuser`, rendering `error.html` by `error_page()` in the language of the visitor on failure.
 
 ---
 
@@ -344,12 +351,12 @@ Hours stored as `HH:MM` strings.
 - The registration must fit without scrolling on 1280×800 and 1024×768. The scrollbar of a long `.modal-card` stays between its round corners (set once in `vue-app.css`).
 - `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
-- Pages outside the Vue app (`approved_reservation.html`, `error.html`, later 404 and 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,
+- Pages outside the Vue app (`approved_reservation.html`, `error.html`, 404, later 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,
   no scripts, icons, session or database, so it can be rendered without a request (`lang` = `sk`/`en`).
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
 - JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).
 - `scripts.js` contains shared utilities (including `switchLanguage()`).
-- Language switching in JS: JS reads `isEnglish` (bool) injected from `base.html` and uses it to pick between `message_sk` and `message_en` from API responses.
+- Languages, dates and plurals: section 7.
 - Dates formatted as `DD.MM.YYYY` in the UI. API sends/receives dates as `YYYY-MM-DD`.
 - Time formatted as `HH:MM` throughout.
 
@@ -444,7 +451,7 @@ Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin
 - Views in `viewer/views.py` only render pages; they do not contain API logic.
 - Use `datetime.now()` everywhere — never `timezone.now()` (USE_TZ is False).
 - Dates in Python: `date.strftime('%d.%m.%Y')` for display, `'%Y-%m-%d'` for API exchange, `'%H:%M'` for times.
-- All string literals shown to users must go through `_()` (Python) or `{% trans %}` (templates).
+- Texts shown to people are in both languages, section 7.
 - API error messages always have both `message_sk` and `message_en`.
 - Config values are always read from the DB via `reload_config(config)` / `load_config()` at the start of the function — never cached at module load time. Prefer `load_config()`: a parser shared by the module is emptied while a parallel request reloads it.
 - `AlreadyMadeReservation` (keyed by `name_surname`): the admin uses `update_or_create`, a public booking `get_or_create` (section 5).

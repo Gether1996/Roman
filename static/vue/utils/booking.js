@@ -1,4 +1,4 @@
-// Pure helpers of the booking page: which starts fit a massage, the calendar grid and dates.
+// Pure helpers of the booking page: which starts fit a massage, and the calendar grid; texts of dates are in dates.js.
 // Dates are 'YYYY-MM-DD' strings and are calculated in UTC, so summer time never moves a day.
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -58,40 +58,4 @@ export function groupStarts(starts) {
     { key: 'afternoon', slots: starts.filter((slot) => hourOf(slot) >= 12 && hourOf(slot) < 17) },
     { key: 'evening', slots: starts.filter((slot) => hourOf(slot) >= 17) },
   ].filter((group) => group.slots.length).map((group) => ({ key: group.key, cells: cells(group.slots) }));
-}
-
-function part(iso, lang, options) {
-  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'sk-SK', { timeZone: 'UTC', ...options }).format(new Date(toUtc(iso)));
-}
-
-export const monthName = (iso, lang, style = 'long') => part(iso, lang, { month: style });
-
-/** 'štvrtok 31. 12.' / 'Thursday 31 December' */
-export function dayDate(iso, lang) {
-  if (!iso) return '';
-  const [, month, day] = iso.split('-').map(Number);
-  const weekday = part(iso, lang, { weekday: 'long' });
-  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang)}` : `${weekday} ${day}. ${month}.`;
-}
-
-/** 'štvrtok 31. 12. 2026' / 'Thursday 31 December 2026' */
-export const longDate = (iso, lang) => (iso ? `${dayDate(iso, lang)} ${iso.slice(0, 4)}` : '');
-
-/** '31. 12. 2026' / '31 Dec 2026' */
-export function plainDate(iso, lang) {
-  const [year, month, day] = iso.split('-').map(Number);
-  return lang === 'en' ? `${day} ${monthName(iso, lang, 'short')} ${year}` : `${day}. ${month}. ${year}`;
-}
-
-/** 'št 31. 12.' / 'Thu 31 Dec' */
-export function shortDate(iso, lang) {
-  if (!iso) return '';
-  const [, month, day] = iso.split('-').map(Number);
-  const weekday = part(iso, lang, { weekday: 'short' });
-  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang, 'short')}` : `${weekday} ${day}. ${month}.`;
-}
-
-/** Names of the days for the calendar header, Monday first. */
-export function weekdayNames(lang) {
-  return [0, 1, 2, 3, 4, 5, 6].map((day) => part(addDays('2024-01-01', day), lang, { weekday: 'short' }));
 }

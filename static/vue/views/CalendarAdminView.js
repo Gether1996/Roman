@@ -1,11 +1,12 @@
-const { defineComponent, reactive, ref, onMounted, onBeforeUnmount, nextTick } = Vue;
+const { defineComponent, reactive, ref, onMounted, onBeforeUnmount, nextTick, watch } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON } from '../utils/api.js';
 import { store } from '../store.js';
 import { loadFullCalendar } from '../utils/assets.js';
 import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
-import { eventContent, foldMorning, isPhoneCalendar, localISO, readCalendar, shortTitle, whenParts } from '../utils/calendar.js';
+import { calendarLocale, eventContent, foldMorning, isPhoneCalendar, localISO, readCalendar, shortTitle, whenParts } from '../utils/calendar.js';
+import { longDate, shortDate } from '../utils/dates.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 // The same colours the server gives to the events (Reservation.get_color)
@@ -81,7 +82,7 @@ export const CalendarAdminView = defineComponent({
     async function showReservation(event) {
       const { phone: phoneNumber, email, worker, active } = event.extendedProps;
       const pending = active !== 'True';
-      const day = event.start.toLocaleDateString(locale.value, { weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
+      const day = longDate(event.startStr.slice(0, 10), locale.value);
       const row = (icon, html) => `<li><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${html}</span></li>`;
       const describe = `${event.title}, ${day} ${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}`;
       const result = await window.Swal.fire({
@@ -171,7 +172,8 @@ export const CalendarAdminView = defineComponent({
         eventInteractive: true,
         slotEventOverlap: false,
         eventOverlap: false,
-        locale: locale.value,
+        locale: calendarLocale(locale.value),
+        dayHeaderContent: (arg) => (arg.view.type === 'timeGridWeek' ? shortDate(localISO(arg.date).slice(0, 10), locale.value) : arg.text),
         events: data.events || [],
         eventContent(arg) {
           const { worker, active } = arg.event.extendedProps;
@@ -190,6 +192,10 @@ export const CalendarAdminView = defineComponent({
       calendar.render();
     }
 
+    watch(locale, (language) => {
+      calendar?.setOption('locale', calendarLocale(language));
+      readDay();
+    });
     onMounted(loadCalendar);
     onBeforeUnmount(() => {
       if (calendar) {
@@ -217,9 +223,10 @@ export const CalendarAdminView = defineComponent({
   },
   template: `
     <section class="page-section container-shell">
-      <div class="section-header admin-header">
+      <div class="section-header admin-header cal-header">
         <span class="section-kicker">Admin</span>
         <h1>{{ t('admin.calendarTitle') }}</h1>
+        <button v-if="phone && store.isSuperuser && !loading && !failed" type="button" class="cal-bar-button" :aria-expanded="colours" aria-controls="cal-colours" @click="colours = !colours">{{ t('admin.colours') }}</button>
       </div>
 
       <div v-if="!store.isSuperuser" class="glass-panel centered-copy">
@@ -239,7 +246,6 @@ export const CalendarAdminView = defineComponent({
           <strong aria-live="polite">{{ bar.title }}</strong>
           <button type="button" class="cal-bar-button" :aria-label="t('admin.next')" @click="move('next')"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
           <button v-if="!bar.onToday" type="button" class="cal-bar-button" @click="move('today')">{{ t('admin.today') }}</button>
-          <button type="button" class="cal-bar-button" :aria-expanded="colours" aria-controls="cal-colours" @click="colours = !colours">{{ t('admin.colours') }}</button>
         </div>
         <div v-show="!phone || colours" id="cal-colours" class="cal-legend">
           <span><i class="cal-dot" style="background:#0f7e7a"></i>Roman</span>

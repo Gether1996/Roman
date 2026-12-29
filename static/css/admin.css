@@ -85,6 +85,7 @@ body.adm-body { background: #f3f4f1; }
 /* ---------- cards ---------- */
 .adm-card { background: var(--a-surface); border: 1px solid var(--a-line); border-radius: var(--a-radius); box-shadow: var(--a-shadow); margin-bottom: 1.25rem; }
 .adm-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.25rem 0; flex-wrap: wrap; }
+.adm-schedule-grid .adm-card-head { flex-wrap: nowrap; }
 .adm-card-head h2 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: .5rem; }
 .adm-card-head h2 i { color: var(--a-brand); font-size: .95rem; }
 .adm-card-head p { margin: .3rem 0 0; color: var(--a-muted); font-size: .88rem; max-width: 70ch; }
@@ -584,7 +585,8 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
   .adm-number input[type=text] { min-height: 0 !important; }
   .adm-icon-btn, .adm-list-actions .adm-icon-btn, .adm-cal-head .adm-icon-btn { width: 44px; height: 44px; }
   .adm-btn, .adm-btn-group button { min-width: 44px; }
-  .adm-root .adm-number-btn, .adm-modal .adm-number-btn, .adm-handle-btn { width: 44px; }
+  .adm-root .adm-number, .adm-modal .adm-number { min-height: 46px !important; } /* 44 px without the border */
+  .adm-handle-btn { width: 44px; }
   .adm-time-wrap .adm-time-icon { width: 40px; height: 44px; right: 0; }
   .adm-handle-btn { min-height: 44px; }
   a.adm-sub, .adm-detail-grid a { display: inline-flex; align-items: center; min-height: 44px; }

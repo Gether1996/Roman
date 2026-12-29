@@ -1,23 +1,22 @@
 const { defineComponent, computed } = Vue;
+const { useI18n } = VueI18n;
 
-import { store, tr, section, phonesOf } from '../store.js';
+import { tr, section, phonesOf } from '../store.js';
 import { phoneHref } from '../utils/formatters.js';
 
 export const SiteFooter = defineComponent({
   name: 'SiteFooter',
   setup() {
+    const { t } = useI18n();
     const general = computed(() => section('general'));
     const contact = computed(() => section('contact'));
     const year = new Date().getFullYear();
     const company = computed(() => {
       const c = contact.value;
-      return [c.company_name, c.company_address, c.company_ico ? `IČO: ${c.company_ico}` : '', c.company_dic ? `DIČ: ${c.company_dic}` : '']
+      return [c.company_name, c.company_address, c.company_ico ? `${t('legal.ico')}: ${c.company_ico}` : '', c.company_dic ? `${t('legal.dic')}: ${c.company_dic}` : '']
         .filter(Boolean).join(' · ');
     });
-    const labels = computed(() => (store.language === 'en'
-      ? { terms: 'Terms & conditions', privacy: 'Privacy policy', cookies: 'Cookies' }
-      : { terms: 'Obchodné podmienky', privacy: 'Ochrana osobných údajov', cookies: 'Cookies' }));
-    return { store, tr, general, contact, company, year, labels, phonesOf, phoneHref };
+    return { t, tr, general, contact, company, year, phonesOf, phoneHref };
   },
   template: `
     <footer class="app-footer">
@@ -34,9 +33,9 @@ export const SiteFooter = defineComponent({
           <a v-for="phone in phonesOf()" :key="phone.number" :href="phoneHref(phone.number)">{{ phone.label ? phone.label + ': ' : '' }}{{ phone.number }}</a>
         </address>
         <nav class="footer-links">
-          <router-link to="/obchodne-podmienky/">{{ labels.terms }}</router-link>
-          <router-link to="/ochrana-osobnych-udajov/">{{ labels.privacy }}</router-link>
-          <router-link to="/cookies/">{{ labels.cookies }}</router-link>
+          <router-link to="/obchodne-podmienky/">{{ t('legal.terms') }}</router-link>
+          <router-link to="/ochrana-osobnych-udajov/">{{ t('legal.privacy') }}</router-link>
+          <router-link to="/cookies/">{{ t('titles.cookies') }}</router-link>
         </nav>
       </div>
     </footer>

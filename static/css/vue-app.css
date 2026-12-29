@@ -1145,6 +1145,7 @@ a[x-apple-data-detectors] {
 }
 
 .calendar-shell .fc-button {
+  text-transform: capitalize;
   border-radius: 999px !important;
   padding: 0.6rem 1rem !important;
   font-weight: 700 !important;
@@ -1196,6 +1197,7 @@ a[x-apple-data-detectors] {
   color: var(--muted);
   text-decoration: none;
 }
+@media (max-width: 900px) { .calendar-shell .fc-col-header-cell-cushion { padding-inline: 0; font-size: .7rem; letter-spacing: 0; white-space: nowrap; } }
 
 .calendar-shell .fc-day-today .fc-col-header-cell-cushion {
   color: var(--brand);
@@ -1930,7 +1932,7 @@ button.td-notes-text:focus-visible, .td-name:focus-visible { outline: 3px solid 
 
 /* The buttons on a phone: one row */
 .cal-bar { display: flex; align-items: center; gap: .3rem; margin-bottom: .5rem; }
-.cal-bar strong { flex: 1; min-width: 0; font-size: 1rem; line-height: 1.2; text-align: center; }
+.cal-bar strong { flex: 1; min-width: 0; font-size: 1rem; line-height: 1.2; text-align: center; white-space: nowrap; }
 .cal-bar strong::first-letter { text-transform: uppercase; }
 .cal-bar-button { flex: none; min-width: 2.75rem; min-height: 2.75rem; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--text); font-size: .9rem; font-weight: 600; }
 .cal-bar-button[aria-expanded="true"] { border-color: var(--brand); color: var(--brand-deep); }
@@ -1951,6 +1953,13 @@ button.td-notes-text:focus-visible, .td-name:focus-visible { outline: 3px solid 
   .admin-header { margin-bottom: .75rem; }
   .section-header.admin-header h1 { font-size: 2.1rem; }
   .calendar-shell-admin { padding: .5rem; }
+  .cal-header { display: flex; align-items: center; justify-content: space-between; }
+}
+@media (max-width: 359px) {
+  .res-when button { padding: .4rem .7rem; font-size: .92rem; }
+  .cal-bar { gap: .2rem; }
+  .cal-bar strong { font-size: .92rem; }
+  .cal-bar-button { padding: .3rem .5rem; }
 }
 
 .meta-label {
@@ -2499,7 +2508,7 @@ html:has(.list-bar) body { overflow-x: visible; } /* body would be its own scrol
   }
 
   /* The cookie notice would cover the end of the menu; it comes back when the menu closes */
-  .app-shell:has(.nav-panel.open) .cookie-banner {
+  .app-shell:has(.nav-panel.open, .modal-shell) .cookie-banner {
     display: none;
   }
 

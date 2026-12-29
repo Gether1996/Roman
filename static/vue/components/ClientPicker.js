@@ -1,9 +1,9 @@
 const { defineComponent, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } = Vue;
 const { useI18n } = VueI18n;
 
-import { plainDate } from '../utils/booking.js';
+import { storedMassage } from '../store.js';
 import { indexClients, markEmail, markPhone, markText, searchClients } from '../utils/clients.js';
-import { formatServiceName } from '../utils/formatters.js';
+import { plainDate } from '../utils/dates.js';
 
 const RECENT_SHOWN = 8;
 const FOUND_SHOWN = 30;
@@ -46,7 +46,7 @@ export const ClientPicker = defineComponent({
     const index = computed(() => indexClients(props.clients));
     const found = computed(() => searchClients(index.value, props.query));
     const shown = computed(() => found.value.slice(0, searching.value ? FOUND_SHOWN : RECENT_SHOWN));
-    const visitText = (visit) => [formatServiceName(visit.service, props.lang), visit.worker].filter(Boolean).join(' · ');
+    const visitText = (visit) => [storedMassage(visit.service, props.lang), visit.worker].filter(Boolean).join(' · ');
     const lastText = (visit) => `${t('client.last')} ${plainDate(visit.date, props.lang)} · ${visitText(visit)}`;
     const nextText = (visit) => `${t('client.next')} ${plainDate(visit.date, props.lang)} ${visit.time} · ${visitText(visit)}`;
     const rows = computed(() => (open.value ? shown.value.map((client) => ({

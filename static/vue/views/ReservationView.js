@@ -3,9 +3,8 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { phoneHref } from '../utils/formatters.js';
-import {
-  addDays, addMinutes, dayDate, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
-} from '../utils/booking.js';
+import { addDays, addMinutes, daysBetween, groupStarts, mayFit, mondayOf, startsFor, todayIso } from '../utils/booking.js';
+import { dayDate, longDate, monthName, shortDate, weekdayNames } from '../utils/dates.js';
 import { forgetChoice, forgetSent, recallChoice, recallSent, rememberChoice, rememberSent } from '../utils/bookingChoice.js';
 import { lastChoice, useClientChoice } from '../utils/clients.js';
 import { ClientPicker } from '../components/ClientPicker.js';
@@ -381,7 +380,7 @@ export const ReservationView = defineComponent({
     const noteOpen = ref(false);
     const consent = ref(false);
     const needsConsent = computed(() => !store.isSuperuser && booking.value.require_consent !== false);
-    const fieldErrors = ref({});
+    const fieldErrors = ref({}); // keys, translated when shown
     const submitting = ref(false);
     const submitError = ref(null); // answer of the server, translated when shown
 
@@ -439,34 +438,34 @@ export const ReservationView = defineComponent({
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
       if (store.isSuperuser && !client.value) {
-        errors.client = t('client.required');
+        errors.client = 'client.required';
       } else if (!form.name_surname.trim()) {
-        errors.name_surname = t('reservation.errorNoName');
+        errors.name_surname = 'reservation.errorNoName';
       } else if (form.name_surname.trim().length > 150) {
-        errors.name_surname = t('reservation.errorNameTooLong');
+        errors.name_surname = 'reservation.errorNameTooLong';
       }
 
       if (!store.isSuperuser) {
         if (!form.email.trim()) {
-          errors.email = t('reservation.errorNoEmail');
+          errors.email = 'reservation.errorNoEmail';
         } else if (!emailPattern.test(form.email.trim())) {
-          errors.email = t('reservation.errorInvalidEmail');
+          errors.email = 'reservation.errorInvalidEmail';
         }
         if (!form.phone.trim()) {
-          errors.phone = t('reservation.errorNoPhone');
+          errors.phone = 'reservation.errorNoPhone';
         } else if (form.phone.replace(/\D/g, '').length < MIN_PHONE_DIGITS) {
-          errors.phone = t('reservation.errorInvalidPhone');
+          errors.phone = 'reservation.errorInvalidPhone';
         }
       }
 
       if (form.phone.trim().length > 20) {
-        errors.phone = t('reservation.errorPhoneTooLong');
+        errors.phone = 'reservation.errorPhoneTooLong';
       }
       if (form.note.trim().length > 200) {
-        errors.note = t('reservation.errorNoteTooLong');
+        errors.note = 'reservation.errorNoteTooLong';
       }
       if (needsConsent.value && !consent.value) {
-        errors.consent = t('reservation.errorConsent');
+        errors.consent = 'reservation.errorConsent';
       }
 
       return errors;
@@ -901,7 +900,7 @@ export const ReservationView = defineComponent({
               <client-picker
                 v-if="store.isSuperuser" id="booking-client" v-model:query="clientQuery" class="booking-client" :lang="locale"
                 :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
-                :error="fieldErrors.client" editable :editing="contactOpen"
+                :error="fieldErrors.client && t(fieldErrors.client)" editable :editing="contactOpen"
                 @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @retry="loadBootstrap"
               />
 
@@ -910,7 +909,7 @@ export const ReservationView = defineComponent({
                   <span>{{ t('reservation.nameSurname') }}</span>
                   <input id="booking-name" v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
                     :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
-                  <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
+                  <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ t(fieldErrors.name_surname) }}</small>
                 </label>
 
                 <div v-if="contactShown" class="booking-field-pair">
@@ -918,14 +917,14 @@ export const ReservationView = defineComponent({
                     <span>{{ t('reservation.email') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
                     <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'" :aria-required="!store.isSuperuser"
                       :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
-                    <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ fieldErrors.email }}</small>
+                    <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ t(fieldErrors.email) }}</small>
                   </label>
 
                   <label class="field">
                     <span>{{ t('reservation.phone') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
                     <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'" :aria-required="!store.isSuperuser"
                       :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
-                    <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ fieldErrors.phone }}</small>
+                    <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ t(fieldErrors.phone) }}</small>
                   </label>
                 </div>
 
@@ -934,22 +933,18 @@ export const ReservationView = defineComponent({
                   <span>{{ t('reservation.note') }} <small>{{ t('reservation.optional') }}</small></span>
                   <textarea id="booking-note" v-model.trim="form.note" rows="3"
                     :aria-invalid="!!fieldErrors.note" aria-describedby="err-note" @input="clearFieldError('note')"></textarea>
-                  <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ fieldErrors.note }}</small>
+                  <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ t(fieldErrors.note) }}</small>
                   <small class="field-count">{{ form.note.length }}/200</small>
                 </label>
 
                 <label v-if="needsConsent" class="consent-check">
                   <input type="checkbox" v-model="consent" aria-required="true" :aria-invalid="!!fieldErrors.consent" aria-describedby="err-consent" @change="clearFieldError('consent')" />
-                  <span v-if="locale === 'en'">
-                    I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms and booking conditions</router-link>
-                    and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.
-                  </span>
-                  <span v-else>
-                    Súhlasím s <router-link to="/obchodne-podmienky/" target="_blank">obchodnými a rezervačnými podmienkami</router-link>
-                    a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.
-                  </span>
+                  <i18n-t keypath="consent.booking" tag="span" scope="global">
+                    <template #terms><router-link to="/obchodne-podmienky/" target="_blank">{{ t('consent.bookingTerms') }}</router-link></template>
+                    <template #privacy><router-link to="/ochrana-osobnych-udajov/" target="_blank">{{ t('consent.privacy') }}</router-link></template>
+                  </i18n-t>
                 </label>
-                <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
+                <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ t(fieldErrors.consent) }}</p>
 
                 <p v-if="!store.isSuperuser" class="booking-promise">{{ t('reservation.emailPromise') }}</p>
                 <template v-if="!phone">
@@ -1003,7 +998,7 @@ export const ReservationView = defineComponent({
         <h2 id="pass-title" class="sm-info-title">{{ tr(activePass.title) }}</h2>
         <p v-if="tr(activePass.subtitle)" class="sm-info-sub">{{ tr(activePass.subtitle) }}</p>
 
-        <span class="sm-info-badge">{{ locale === 'en' ? 'PRICE LIST' : 'CENNÍK' }}</span>
+        <span class="sm-info-badge">{{ t('reservation.smPriceList') }}</span>
 
         <div class="sm-price-table">
           <div v-for="(row, index) in activePass.rows" :key="index" class="sm-price-row">

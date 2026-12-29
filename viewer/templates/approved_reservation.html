@@ -1,38 +1,39 @@
 {% extends 'page_base.html' %}
+{% load bilingual %}
 {# The answer to "Schváliť rezerváciu" in the e-mail for the salon. Without `client` (an old link without a signature) nothing about the person. #}
-{% block title %}Schválenie rezervácie{% endblock %}
-{% block state %}{% if cancelled %}<span class="state off">Zrušená</span>{% elif approved %}<span class="state">Schválená</span>{% else %}<span class="state">Čaká</span>{% endif %}{% endblock %}
+{% block title %}{% say 'Schválenie rezervácie' 'Approving a reservation' %}{% endblock %}
+{% block state %}{% if cancelled %}<span class="state off">{% say 'Zrušená' 'Cancelled' %}</span>{% elif approved %}<span class="state">{% say 'Schválená' 'Approved' %}</span>{% else %}<span class="state">{% say 'Čaká' 'Pending' %}</span>{% endif %}{% endblock %}
 {% block content %}
-    <h1>{% if cancelled %}Rezervácia je zrušená{% elif just_approved %}Rezervácia je schválená{% elif approved %}Rezervácia je už schválená{% else %}Schváliť rezerváciu?{% endif %}</h1>
-    {% if unverified %}<p class="notice bad" role="alert">Rezervácia ešte nie je schválená, stránka medzitým vypršala. Ťuknite na tlačidlo znova. Ak to nepomôže, schváľte ju v prehľade rezervácií.</p>{% endif %}
-    {% if cancelled %}<p>{% if cancelled_by_client %}Zrušil ju klient.{% else %}Zrušil ju salón.{% endif %} Schváliť sa už nedá.</p>{% endif %}
-    {% if approved and not just_approved %}<p>Netreba nič robiť.</p>{% endif %}
+    <h1>{% if cancelled %}{% say 'Rezervácia je zrušená' 'The reservation is cancelled' %}{% elif just_approved %}{% say 'Rezervácia je schválená' 'The reservation is approved' %}{% elif approved %}{% say 'Rezervácia je už schválená' 'The reservation is already approved' %}{% else %}{% say 'Schváliť rezerváciu?' 'Approve the reservation?' %}{% endif %}</h1>
+    {% if unverified %}<p class="notice bad" role="alert">{% say 'Rezervácia ešte nie je schválená, stránka medzitým vypršala. Ťuknite na tlačidlo znova. Ak to nepomôže, schváľte ju v prehľade rezervácií.' 'The reservation is not approved yet, the page has expired meanwhile. Tap the button again. If that does not help, approve it in the reservations.' %}</p>{% endif %}
+    {% if cancelled %}<p>{% if cancelled_by_client %}{% say 'Zrušil ju klient.' 'The client cancelled it.' %}{% else %}{% say 'Zrušil ju salón.' 'The salon cancelled it.' %}{% endif %} {% say 'Schváliť sa už nedá.' 'It can no longer be approved.' %}</p>{% endif %}
+    {% if approved and not just_approved %}<p>{% say 'Netreba nič robiť.' 'Nothing needs to be done.' %}</p>{% endif %}
     {% if just_approved %}
-    {% if mail == 'sent' %}<p role="status">Klientovi sme poslali potvrdenie{% if client %} na {{ client.email }}{% endif %}.</p>
-    {% elif mail == 'failed' %}<p class="notice bad" role="alert">E-mail s potvrdením sa klientovi nepodarilo odoslať. {% if client.phone %}Zavolajte mu, alebo ho pošlite znova v prehľade rezervácií.{% else %}Pošlite ho znova v prehľade rezervácií.{% endif %}</p>
-    {% else %}<p class="notice" role="status">Klient nemá e-mail, potvrdenie mu nepríde.{% if client.phone %} Zavolajte mu.{% endif %}</p>{% endif %}
+    {% if mail == 'sent' %}<p role="status">{% say 'Klientovi sme poslali potvrdenie' 'We have sent the confirmation to the client' %}{% if client %}{% say ' na' ':' %} {{ client.email }}{% endif %}.</p>
+    {% elif mail == 'failed' %}<p class="notice bad" role="alert">{% say 'E-mail s potvrdením sa klientovi nepodarilo odoslať.' 'The e-mail with the confirmation could not be sent to the client.' %} {% if client.phone %}{% say 'Zavolajte mu, alebo ho pošlite znova v prehľade rezervácií.' 'Call them, or send it again in the reservations.' %}{% else %}{% say 'Pošlite ho znova v prehľade rezervácií.' 'Send it again in the reservations.' %}{% endif %}</p>
+    {% else %}<p class="notice" role="status">{% say 'Klient nemá e-mail, potvrdenie mu nepríde.' 'The client has no e-mail, so no confirmation will reach them.' %}{% if client.phone %} {% say 'Zavolajte mu.' 'Call them.' %}{% endif %}</p>{% endif %}
     {% endif %}
-    <p class="date">{{ term.date }}</p>
+    <p class="date">{% say term.date term.date_en %}</p>
     <p class="time">{{ term.time }}</p>
     <p class="what">{{ service }} · {{ term.worker }}</p>
     {% if client %}
     <p class="who">{{ client.name }}</p>
     {% if client.phone_link %}<a class="tel" href="{{ client.phone_link }}">{{ client.phone }}</a>{% elif client.phone %}<p>{{ client.phone }}</p>{% endif %}
     {% elif not cancelled %}
-    <p class="small">Meno a telefón klienta uvidíte po prihlásení v prehľade rezervácií.</p>
+    <p class="small">{% say 'Meno a telefón klienta uvidíte po prihlásení v prehľade rezervácií.' 'You will see the name and phone of the client in the reservations after signing in.' %}</p>
     {% endif %}
-    {% if past and not cancelled and not approved %}<p class="notice">Tento termín už prebehol. Schváliť sa dá aj tak.</p>{% endif %}
+    {% if past and not cancelled and not approved %}<p class="notice">{% say 'Tento termín už prebehol. Schváliť sa dá aj tak.' 'This appointment is already over. You can still approve it.' %}</p>{% endif %}
     <div class="actions">
       {% if not approved and not cancelled %}
-      <form method="post">{% csrf_token %}<button type="submit" class="btn btn-main">Schváliť rezerváciu</button></form>
+      <form method="post">{% csrf_token %}<button type="submit" class="btn btn-main">{% say 'Schváliť rezerváciu' 'Approve the reservation' %}</button></form>
       {% endif %}
-      <a class="btn {% if approved or cancelled %}btn-main{% else %}btn-soft{% endif %}" href="/all_reservations/" rel="noreferrer">Prehľad rezervácií</a>
+      <a class="btn {% if approved or cancelled %}btn-main{% else %}btn-soft{% endif %}" href="/all_reservations/" rel="noreferrer">{% say 'Prehľad rezervácií' 'Reservations' %}</a>
     </div>
     {% if not approved and not cancelled or client.note or client.reason %}
     <div class="more small">
-      {% if client.note %}<p>Poznámka klienta: {{ client.note }}</p>{% endif %}
-      {% if client.reason %}<p>Dôvod zrušenia: {{ client.reason }}</p>{% endif %}
-      {% if not approved and not cancelled %}<p>{% if not has_email %}Klient nemá e-mail, potvrdenie mu nepríde.{% elif client %}Po schválení odíde potvrdenie na {{ client.email }}.{% else %}Po schválení odíde klientovi potvrdenie.{% endif %}</p>{% endif %}
+      {% if client.note %}<p>{% say 'Poznámka klienta:' 'Note from the client:' %} {{ client.note }}</p>{% endif %}
+      {% if client.reason %}<p>{% say 'Dôvod zrušenia:' 'Reason for cancelling:' %} {{ client.reason }}</p>{% endif %}
+      {% if not approved and not cancelled %}<p>{% if not has_email %}{% say 'Klient nemá e-mail, potvrdenie mu nepríde.' 'The client has no e-mail, so no confirmation will reach them.' %}{% elif client %}{% say 'Po schválení odíde potvrdenie na' 'After approving, the confirmation goes to' %} {{ client.email }}.{% else %}{% say 'Po schválení odíde klientovi potvrdenie.' 'After approving, the confirmation goes to the client.' %}{% endif %}</p>{% endif %}
     </div>
     {% endif %}
 {% endblock %}

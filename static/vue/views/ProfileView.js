@@ -2,13 +2,13 @@ const { defineComponent, ref, computed, watch, nextTick } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { longDate, plainDate, shortDate } from '../utils/booking.js';
+import { longDate, plainDate, shortDate } from '../utils/dates.js';
 import { rememberChoice } from '../utils/bookingChoice.js';
 import { lastChoice } from '../utils/clients.js';
-import { formatServiceName, phoneHref } from '../utils/formatters.js';
+import { phoneHref } from '../utils/formatters.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { FormField } from '../components/FormField.js';
-import { store, section, tr, canBook, phonesOf } from '../store.js';
+import { store, section, tr, canBook, massageName, phonesOf } from '../store.js';
 
 // The nearest reservation first, the past and cancelled ones below. The list has only reservations made with this
 // account; older ones are attached through a link from the e-mail: /profile/#pripojit=<token>
@@ -68,7 +68,7 @@ export const ProfileView = defineComponent({
       reservations.value = [];
       olderShown.value = OLDER_SHOWN;
       linkState.value = '';
-      claimError.value = '';
+      claimError.value = null;
       if (account) load();
     });
 
@@ -80,10 +80,7 @@ export const ProfileView = defineComponent({
     }
 
     /** The name from the price list, so it is the same as in the booking. */
-    function serviceName(item) {
-      const service = section('services', []).find((one) => one.backend_name === item.massage_name);
-      return (service && tr(service.name)) || formatServiceName(item.massage_name, locale.value) || t('reservation.stepMassage');
-    }
+    const serviceName = (item) => massageName(item.massage_name) || t('reservation.stepMassage');
 
     const statusOf = (item) => t({
       approved: 'profile.statusApproved',
@@ -146,15 +143,15 @@ export const ProfileView = defineComponent({
 
     // --- Older reservations -----------------------------------------------
     const linkState = ref(''); // '', sending, sent
-    const linkError = ref('');
+    const linkError = ref(null); // the refusal, translated when shown
     const claimToken = computed(() => (route.path === PATH && route.hash.startsWith(CLAIM) ? route.hash.slice(CLAIM.length) : ''));
     const claimBusy = ref(false);
-    const claimError = ref('');
+    const claimError = ref(null);
 
     async function requestLink() {
       if (linkState.value === 'sending') return;
       linkState.value = 'sending';
-      linkError.value = '';
+      linkError.value = null;
       try {
         await send('/api/my-reservations/link/', {});
         dropClaim();
@@ -164,19 +161,19 @@ export const ProfileView = defineComponent({
       } catch (error) {
         linkState.value = '';
         if (error.status === 401) endSession();
-        else linkError.value = messageOf(error);
+        else linkError.value = error;
       }
     }
 
     function dropClaim() {
-      claimError.value = '';
+      claimError.value = null;
       if (claimToken.value) router.replace(PATH);
     }
 
     async function confirmClaim() {
       if (claimBusy.value) return;
       claimBusy.value = true;
-      claimError.value = '';
+      claimError.value = null;
       try {
         const { attached } = await send('/api/my-reservations/attach/', { token: claimToken.value });
         dropClaim();
@@ -186,7 +183,7 @@ export const ProfileView = defineComponent({
         root.value?.querySelector('h1')?.focus();
       } catch (error) {
         if (error.status === 401) endSession();
-        else claimError.value = messageOf(error);
+        else claimError.value = error;
       } finally {
         claimBusy.value = false;
       }
@@ -230,7 +227,7 @@ export const ProfileView = defineComponent({
     if (store.role === 'client') load();
 
     return {
-      t, tr, store, root, state, load, upcoming, older, olderShown, showOlder, serviceName, statusOf, term, pastTerm, longDate, locale,
+      t, tr, store, root, messageOf, state, load, upcoming, older, olderShown, showOlder, serviceName, statusOf, term, pastTerm, longDate, locale,
       phonesOf, phoneHref, bookAgain,
       cancelling, reason, dialogBusy, dialogError, askCancel, confirmCancel,
       linkState, linkError, requestLink, claimToken, claimBusy, claimError, confirmClaim, dropClaim,
@@ -259,8 +256,8 @@ export const ProfileView = defineComponent({
           <section v-if="claimToken" class="glass-panel my-claim" aria-labelledby="claim-title">
             <h2 id="claim-title">{{ t('profile.claimTitle') }}</h2>
             <p>{{ t('profile.claimText') }} <strong>{{ store.user.email }}</strong></p>
-            <p v-if="claimError" class="form-error" role="alert">{{ claimError }}</p>
-            <p v-if="linkError" class="form-error" role="alert">{{ linkError }}</p>
+            <p v-if="claimError" class="form-error" role="alert">{{ messageOf(claimError) }}</p>
+            <p v-if="linkError" class="form-error" role="alert">{{ messageOf(linkError) }}</p>
             <div class="my-claim-actions">
               <button v-if="claimError" type="button" class="btn btn-primary-strong" :disabled="linkState === 'sending'" @click="requestLink">{{ linkState === 'sending' ? t('common.loading') : t('auth.requestNewLink') }}</button>
               <button v-else type="button" class="btn btn-primary-strong" :disabled="claimBusy" @click="confirmClaim">{{ claimBusy ? t('common.loading') : t('profile.claimConfirm') }}</button>
@@ -325,7 +322,7 @@ export const ProfileView = defineComponent({
             <p v-else-if="!claimToken" class="my-offer"><span>{{ t('profile.linkOffer') }}</span>
               <button type="button" class="my-link" :disabled="linkState === 'sending'" @click="requestLink">{{ linkState === 'sending' ? t('common.loading') : t('auth.submitForgot') }}</button>
             </p>
-            <p v-if="linkError && !claimToken" class="form-error" role="alert">{{ linkError }}</p>
+            <p v-if="linkError && !claimToken" class="form-error" role="alert">{{ messageOf(linkError) }}</p>
             <p><button type="button" class="my-link is-quiet" @click="askDelete">{{ t('profile.deleteAccount') }}</button></p>
           </div>
         </template>

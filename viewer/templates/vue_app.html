@@ -29,7 +29,7 @@
 </head>
 <body>
     <div id="app"></div>
-    <noscript>Pre správne fungovanie stránky je potrebné povoliť JavaScript.</noscript>
+    <noscript>{% if language_code == 'en' %}Please turn on JavaScript, this website needs it to work.{% else %}Pre správne fungovanie stránky je potrebné povoliť JavaScript.{% endif %}</noscript>
 
     <script src="{% static 'scripts/sweetalert2@11.js' %}"></script>
     <script src="{% static 'scripts/vue3.global.prod.js' %}"></script>

@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 import shutil
@@ -11,7 +12,7 @@ from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
-from django.db import IntegrityError, connection
+from django.db import IntegrityError, OperationalError, connection
 from django.template.loader import render_to_string
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -20,7 +21,7 @@ from django.utils.http import urlsafe_base64_encode
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs import emails
-from Roman.backend_funcs.reservation import approve_token, approve_waiting
+from Roman.backend_funcs.reservation import CANCELLED_STATUSES, approve_token, approve_waiting
 from viewer.models import AlreadyMadeReservation, AuditLog, GalleryPhoto, Reservation, SiteContent, SiteContentRevision, TurnedOffDay, VoucherPhoto
 
 
@@ -1595,3 +1596,121 @@ class PasswordResetTests(BaseTest):
 
     def test_page_does_not_leak_its_address(self):
         self.assertEqual(self.client.get('/nove-heslo/').headers['Referrer-Policy'], 'same-origin')
+
+
+class LanguageTests(BaseTest):
+    """The website is whole in both languages: the dictionary, the answers of the server and the pages outside the Vue app."""
+    VUE = settings.BASE_DIR / 'static' / 'vue'
+
+    @classmethod
+    def dictionary(cls):
+        """messages.js as {'sk': {'nav.home': 'Domov', …}, 'en': {…}}."""
+        texts, path = {'sk': {}, 'en': {}}, []
+        source = (cls.VUE / 'messages.js').read_text(encoding='utf-8')
+        for name, group, _, text, end in re.findall(r"""//.*|'?([\w-]+)'?:\s*(?:(\{)|(['"`])((?:\\.|(?!\3).)*)\3)|(\})""", source):
+            if group:
+                path.append(name)
+            elif end:
+                path = path[:-1]
+            elif name:
+                key = '.'.join([*path[1:], name])
+                assert key not in texts[path[0]], f'{key} is there twice'
+                texts[path[0]][key] = text
+        return texts
+
+    def scripts(self, admin=True):
+        """[(name, code without comments)] of everything that uses the dictionary."""
+        for file in sorted(self.VUE.rglob('*.js')):
+            if file.name != 'messages.js' and (admin or 'admin' not in file.relative_to(self.VUE).parts):
+                code = re.sub(r'/\*.*?\*/|<!--.*?-->|(?<![:\'"])//[^\n]*', '', file.read_text(encoding='utf-8'), flags=re.S)
+                yield file.name, code
+
+    def test_every_text_is_in_both_languages(self):
+        texts = self.dictionary()
+        self.assertGreater(len(texts['sk']), 300)
+        self.assertEqual(set(texts['sk']) ^ set(texts['en']), set())
+        parts = {lang: {key: sorted(re.findall(r'\{\w+\}', text)) for key, text in found.items()} for lang, found in texts.items()}
+        self.assertEqual({key for key in parts['sk'] if parts['sk'][key] != parts['en'][key]}, set())
+        self.assertEqual([key for lang in texts for key, text in texts[lang].items() if not text.strip()], [])
+
+    def test_used_keys_exist(self):
+        keys = set(self.dictionary()['sk'])
+        groups = {key.split('.')[0] for key in keys}
+        used = 0
+        for name, code in self.scripts():
+            for literal in re.findall(r"""['`]((?:%s)\.[\w.]+(?:\$\{|(?=['`])))""" % '|'.join(groups), code):
+                used += 1
+                start = literal.removesuffix('${')
+                known = literal in keys or start.endswith('.') and any(key.startswith(start) for key in keys)
+                self.assertTrue(known, f'{name}: {literal}')
+            for literal in re.findall(r"""\b(?:t|tt)\(\s*['"]([^'"]+)['"]""", code):
+                self.assertTrue(literal in keys or literal.endswith('.') and any(key.startswith(literal) for key in keys), f'{name}: {literal}')
+        self.assertGreater(used, 300)
+
+    def test_public_pages_have_no_text_outside_the_dictionary(self):
+        # The name of the salon, the stored (always Slovak) values and the search for them
+        allowed = r'Masáže Vlčince|masáž|systém|Čaká sa schválenie|Schválená|Zrušená zákazníkom|Zrušená Masérom|Zrušená'
+        for name, code in self.scripts(admin=False):
+            if name == 'main.js':
+                code = re.sub(r".*admin: true.*|.*Správa webu.*", '', code)
+            left = re.findall(r'.*[áäčďéíľĺňóôŕšťúýžÁČĎÉÍĽŇÓŠŤÚÝŽ].*', re.sub(allowed, '', code))
+            self.assertEqual(left, [], name)
+            self.assertEqual(re.findall(r".*=== 'en'\s*\?\s*'[A-Z].*", code), [], name)
+
+    def test_server_says_everything_in_both_languages(self):
+        files = [settings.BASE_DIR / 'viewer' / 'views.py', *(settings.BASE_DIR / 'Roman' / 'backend_funcs').glob('*.py')]
+        checked = 0
+        for file in files:
+            slovak_only = file.name == 'admin_api.py'  # the administration
+            for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'))):
+                if not isinstance(node, ast.Dict):
+                    continue
+                values = {getattr(key, 'value', None): getattr(value, 'value', None) for key, value in zip(node.keys, node.values)}
+                if 'status' not in values and 'message_sk' not in values and 'message_en' not in values:
+                    continue
+                where = f'{file.name}:{node.lineno}'
+                self.assertNotIn('message', values, where)
+                if values.get('status') == 'error' or 'message_sk' in values or 'message_en' in values:
+                    checked += 1
+                    self.assertIn('message_sk', values, where)
+                    if not slovak_only:
+                        self.assertIn('message_en', values, where)
+        self.assertGreater(checked, 60)
+
+    def test_stored_statuses_stay_slovak(self):
+        page = (self.VUE / 'views' / 'AllReservationsView.js').read_text(encoding='utf-8')
+        listed = re.findall(r"\['([^']*)', 'admin\.\w+'\]", page)
+        self.assertLessEqual({*CANCELLED_STATUSES, 'Schválená', 'Čaká sa schválenie'}, set(listed))
+
+    def test_pages_from_the_email_follow_the_language(self):
+        self.assertEqual(self.post('/create_reservation/', self.booking()).status_code, 200)
+        r = Reservation.objects.get()
+        url = f'/approve_reservation_mail/{r.id}/?t={approve_token(r.id)}'
+        term = emails.term_parts(r.datetime_from, r.datetime_to, r.worker)
+        self.assertContains(self.client.get(url), 'Schváliť rezerváciu?')  # the first visit is Slovak
+        self.client.post('/switch_language/en/')
+        page = self.client.get(url)
+        for text in ('<html lang="en">', 'Approve the reservation?', term['date_en'], 'Approve the reservation</button>'):
+            self.assertContains(page, text)
+        self.assertNotContains(page, 'rezerváci')
+        done = self.client.post(url)
+        self.assertContains(done, 'The reservation is approved')
+        self.assertNotContains(done, 'rezerváci')
+        self.assertContains(self.client.get('/approve_reservation_mail/999999/'), 'Reservation not found', status_code=404)
+        self.assertContains(self.client.get(f'/approve_reservation_mail/{r.id}/?t=x'), 'The approval link is not valid', status_code=403)
+
+    def test_unknown_address(self):
+        self.assertContains(self.client.get('/neexistuje/'), 'Stránka sa nenašla', status_code=404)
+        self.client.post('/switch_language/en/')
+        self.assertContains(self.client.get('/neexistuje/'), 'Page not found', status_code=404)
+        self.assertContains(self.client.get('/'), '<html lang="en">')
+        self.assertContains(self.client.get('/sprava/rozvrh'), '<html lang="sk">')
+        with patch('django.contrib.sessions.backends.db.SessionStore.load', side_effect=OperationalError):
+            self.assertContains(self.client.get('/neexistuje/'), 'Stránka sa nenašla', status_code=404)
+
+    def test_massages_are_found_by_more_names(self):
+        self.post('/create_reservation/', self.booking())
+        Reservation.objects.update(massage_name='Klasická masáž')
+        self.client.force_login(CustomUser.objects.create(email='s@test.sk', username='s@test.sk', is_superuser=True))
+        found = lambda *names: self.client.get('/get_all_reservations_data/', {'type': names}).json()['pagination']['total_files']
+        self.assertEqual([found(), found(''), found('masáž'), found('massage'), found('massage', 'masáž'), found('bankovanie')], [1, 1, 1, 0, 1, 0])

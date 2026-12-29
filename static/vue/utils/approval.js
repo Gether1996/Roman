@@ -5,6 +5,10 @@ import { escapeHtml, phoneHref } from './formatters.js';
 /** After an approval or a cancellation from /all_reservations/ or the calendar: did the e-mail really reach the client?
  *  When it did not, somebody has to call, so that stays on the screen until it is closed. `what` = 'approved' | 'cancelled' */
 export async function tellResult(t, what, response, { phone, email }) {
+  if (response.status !== 'success') { // e.g. deleted meanwhile
+    await tellRefused(t, { data: response });
+    return;
+  }
   if (response.client_email === 'sent') {
     store.notify(t(`admin.${what}Sent`));
     return;

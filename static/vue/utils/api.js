@@ -48,16 +48,7 @@ export async function fetchJSON(url, options = {}) {
   return data;
 }
 
+/** Every refusal of the server comes in both languages; anything else (an error page, no answer) gets the text of the page. */
 export function localizedBackendMessage(data, locale, fallback) {
-  if (!data || typeof data !== 'object') {
-    return fallback;
-  }
-
-  if (locale === 'en' && data.message_en) {
-    return data.message_en;
-  }
-  if (locale === 'sk' && data.message_sk) {
-    return data.message_sk;
-  }
-  return data.message || fallback;
+  return (data && typeof data === 'object' && (locale === 'en' ? data.message_en : data.message_sk)) || fallback;
 }
