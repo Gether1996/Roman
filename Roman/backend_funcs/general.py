@@ -64,6 +64,11 @@ def bootstrap(request):
         'language': language_code,
         'content': public_content(),
         'booking_rules': {'lead_days': public_lead_days()},
+        # Empty photo sections are not rendered, so the menu must not link to them.
+        'home_media': {
+            'gallery': GalleryPhoto.objects.filter(is_visible=True).exists(),
+            'vouchers': VoucherPhoto.objects.filter(is_visible=True).exists(),
+        },
         'server_now': datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
         'user': {
             'email': user.email if user.is_authenticated else '',

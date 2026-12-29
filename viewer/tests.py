@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.reservation import approve_token
-from viewer.models import AlreadyMadeReservation, Reservation, SiteContentRevision
+from viewer.models import AlreadyMadeReservation, GalleryPhoto, Reservation, SiteContentRevision, VoucherPhoto
 
 
 def _config_copy():
@@ -66,6 +66,12 @@ class ContentTests(BaseTest):
         self.assertNotIn('notification_email', data['content']['general'])
         options = self.client.get('/api/reservation-bootstrap/').json()['user_options']
         self.assertEqual(options, [])
+
+    def test_bootstrap_tells_which_photo_sections_exist(self):
+        self.assertEqual(self.client.get('/api/bootstrap/').json()['home_media'], {'gallery': False, 'vouchers': False})
+        GalleryPhoto.objects.create(photo='static/images/a.jpg')
+        VoucherPhoto.objects.create(photo='static/images/b.jpg', is_visible=False)
+        self.assertEqual(self.client.get('/api/bootstrap/').json()['home_media'], {'gallery': True, 'vouchers': False})
 
     def test_admin_can_save_and_restore_section(self):
         self.client.force_login(self.admin)

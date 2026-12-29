@@ -1,8 +1,9 @@
-const { defineComponent, ref, computed } = Vue;
+const { defineComponent, ref, computed, onMounted, onBeforeUnmount } = Vue;
 const { useI18n } = VueI18n;
 
-import { store, section } from '../store.js';
+import { store, section, hasHomeSection } from '../store.js';
 import { fetchJSON } from '../utils/api.js';
+import { scrollToHomeSection } from '../utils/homeScroll.js';
 
 export const AppNavbar = defineComponent({
   name: 'AppNavbar',
@@ -12,16 +13,34 @@ export const AppNavbar = defineComponent({
     const route = VueRouter.useRoute();
     const menuOpen = ref(false);
     const userMenuOpen = ref(false);
+    const switchingLanguage = ref(false);
+    const menuButton = ref(null);
+    const accountButton = ref(null);
 
     const isHome = computed(() => route.path === '/');
     const contact = computed(() => section('contact'));
-    const sections = computed(() => section('sections'));
+    const isBooking = computed(() => route.path === '/reservation/');
+    const sectionLinks = computed(() => [
+      { id: 'techniques', label: t('nav.techniques') },
+      { id: 'pricing', label: t('nav.pricing') },
+      { id: 'gallery', label: t('nav.gallery') },
+      { id: 'reviews', label: t('nav.reviews') },
+      { id: 'contact', label: t('nav.contact') },
+    ].filter((link) => hasHomeSection(link.id)));
 
     async function switchLanguage(language) {
-      await fetchJSON(`/switch_language/${language}/`, { method: 'POST' });
-      store.language = language;
-      locale.value = language;
-      document.documentElement.lang = language;
+      if (switchingLanguage.value) return;
+      switchingLanguage.value = true;
+      try {
+        await fetchJSON(`/switch_language/${language}/`, { method: 'POST' });
+        store.language = language;
+        locale.value = language;
+        document.documentElement.lang = language;
+      } catch (error) {
+        window.Swal.fire({ icon: 'error', title: t('nav.languageFailed'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
+      } finally {
+        switchingLanguage.value = false;
+      }
     }
 
     function openAuth(mode) {
@@ -33,16 +52,8 @@ export const AppNavbar = defineComponent({
     async function goToSection(sectionId) {
       menuOpen.value = false;
 
-      if (route.path !== '/') {
-        await router.push('/');
-        await new Promise(resolve => setTimeout(resolve, 80));
-      }
-
-      const target = document.getElementById(sectionId);
-      if (target) {
-        const top = target.getBoundingClientRect().top + window.scrollY - 104;
-        window.scrollTo({ top, behavior: 'smooth' });
-      }
+      if (route.path !== '/') await router.push('/');
+      await scrollToHomeSection(sectionId);
     }
 
     function goToPath(path) {
@@ -59,6 +70,21 @@ export const AppNavbar = defineComponent({
       menuOpen.value = false;
       userMenuOpen.value = false;
     }
+
+    /** Esc closes the innermost open menu and returns the focus to its button. */
+    function onKeydown(event) {
+      if (event.key !== 'Escape') return;
+      if (userMenuOpen.value) {
+        userMenuOpen.value = false;
+        accountButton.value?.focus();
+      } else if (menuOpen.value) {
+        menuOpen.value = false;
+        menuButton.value?.focus();
+      }
+    }
+
+    onMounted(() => document.addEventListener('keydown', onKeydown));
+    onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 
     function handleBrandClick() {
       if (isHome.value) {
@@ -86,8 +112,12 @@ export const AppNavbar = defineComponent({
     return {
       store,
       contact,
-      sections,
+      sectionLinks,
       isHome,
+      isBooking,
+      switchingLanguage,
+      menuButton,
+      accountButton,
       handleBrandClick,
       menuOpen,
       userMenuOpen,
@@ -108,17 +138,16 @@ export const AppNavbar = defineComponent({
           <img src="/static/images/mandala.png" alt="Masáže Vlčince" class="brand-logo" />
         </button>
 
-        <button class="menu-button" @click="menuOpen = !menuOpen" :aria-label="menuOpen ? t('nav.closeMenu') : t('nav.openMenu')">
+        <button v-if="!isBooking" class="btn btn-primary-strong nav-reserve-compact" @click="goToPath('/reservation/')">{{ t('nav.reserve') }}</button>
+
+        <button ref="menuButton" class="menu-button" @click="menuOpen = !menuOpen" :aria-label="menuOpen ? t('nav.closeMenu') : t('nav.openMenu')"
+                :aria-expanded="menuOpen" aria-controls="nav-panel">
           <i class="fa-solid fa-lg" :class="menuOpen ? 'fa-xmark' : 'fa-bars'"></i>
         </button>
 
-        <div class="nav-panel" :class="{ open: menuOpen }">
+        <div id="nav-panel" class="nav-panel" :class="{ open: menuOpen }">
           <div class="nav-links">
-            <button v-if="sections.techniques?.visible !== false" class="nav-link-button" @click="goToSection('techniques')">{{ t('nav.techniques') }}</button>
-            <button v-if="sections.pricing?.visible !== false" class="nav-link-button" @click="goToSection('pricing')">{{ store.language === 'sk' ? 'Cenník' : 'Pricing' }}</button>
-            <button v-if="sections.gallery?.visible !== false" class="nav-link-button" @click="goToSection('gallery')">{{ t('nav.gallery') }}</button>
-            <button v-if="sections.reviews?.visible !== false" class="nav-link-button" @click="goToSection('reviews')">{{ t('nav.reviews') }}</button>
-            <button v-if="sections.contact?.visible !== false" class="nav-link-button" @click="goToSection('contact')">{{ t('nav.contact') }}</button>
+            <button v-for="link in sectionLinks" :key="link.id" class="nav-link-button" @click="goToSection(link.id)">{{ link.label }}</button>
           </div>
 
           <div class="nav-actions">
@@ -135,14 +164,16 @@ export const AppNavbar = defineComponent({
                 <i class="fa-brands fa-facebook-f"></i>
               </a>
 
-              <button class="lang-pill" @click="switchLanguage(store.language === 'sk' ? 'en' : 'sk')">
+              <button class="lang-pill" @click="switchLanguage(store.language === 'sk' ? 'en' : 'sk')" :disabled="switchingLanguage"
+                      :aria-label="store.language.toUpperCase() + ' – ' + t('nav.language')" :title="t('nav.language')">
                 <img :src="store.language === 'sk' ? '/static/images/slovakia.png' : '/static/images/united-kingdom.png'" alt="" />
                 <span>{{ store.language.toUpperCase() }}</span>
               </button>
             </div>
 
             <div class="user-menu-wrapper">
-              <button class="user-menu-trigger nav-account-trigger" @click="toggleUserMenu()">
+              <button ref="accountButton" class="user-menu-trigger nav-account-trigger" @click="toggleUserMenu()" :aria-expanded="userMenuOpen"
+                      :aria-label="store.isAuthenticated && store.user.name ? store.user.name + ' – ' + t('nav.account') : t('nav.account')">
                 <i class="fa-solid fa-user-circle"></i>
                 <span class="nav-account-label">{{ store.isAuthenticated ? (store.user.name || t('nav.account')) : t('nav.account') }}</span>
                 <i class="fa-solid fa-chevron-down" :class="{ rotated: userMenuOpen }"></i>
@@ -199,7 +230,7 @@ export const AppNavbar = defineComponent({
         </div>
       </nav>
 
-      <div class="nav-backdrop" v-if="menuOpen || userMenuOpen" @click="closeMenus()"></div>
+      <div class="nav-backdrop" :class="{ dimmed: menuOpen }" v-if="menuOpen || userMenuOpen" @click="closeMenus()"></div>
     </header>
   `,
 });

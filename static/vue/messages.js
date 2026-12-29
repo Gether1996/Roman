@@ -3,6 +3,7 @@ export const messages = {
     nav: {
       home: 'Domov',
       techniques: 'Techniky',
+      pricing: 'Cenník',
       gallery: 'Galéria',
       vouchers: 'Poukážky',
       reviews: 'Hodnotenia',
@@ -17,6 +18,7 @@ export const messages = {
       register: 'Registrácia',
       logout: 'Odhlásiť sa',
       language: 'Prepnúť jazyk',
+      languageFailed: 'Jazyk sa nepodarilo prepnúť. Skúste to, prosím, znova.',
       openMenu: 'Otvoriť menu',
       closeMenu: 'Zatvoriť menu',
     },
@@ -205,6 +207,7 @@ export const messages = {
     nav: {
       home: 'Home',
       techniques: 'Techniques',
+      pricing: 'Pricing',
       gallery: 'Gallery',
       vouchers: 'Vouchers',
       reviews: 'Reviews',
@@ -219,6 +222,7 @@ export const messages = {
       register: 'Register',
       logout: 'Logout',
       language: 'Switch language',
+      languageFailed: 'The language could not be switched. Please try again.',
       openMenu: 'Open menu',
       closeMenu: 'Close menu',
     },

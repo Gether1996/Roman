@@ -44,6 +44,22 @@ img {
   display: block;
 }
 
+/* Same offset as NAV_SPACE in utils/homeScroll.js: room for the fixed menu */
+.section-block {
+  scroll-margin-top: 104px;
+}
+
+/* Section headings get the focus after a menu jump; they are not controls */
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
 button,
 input,
 textarea,
@@ -722,7 +738,7 @@ a[x-apple-data-detectors] {
   gap: 1.5rem;
   padding: 0.75rem 1.5rem;
   border-radius: 999px;
-  background: rgba(255, 252, 247, 0.98);
+  background: #fffcf7;
   border: 1px solid rgba(30, 44, 47, 0.08);
   box-shadow: 0 8px 22px rgba(29, 28, 25, 0.08);
 }
@@ -735,6 +751,7 @@ a[x-apple-data-detectors] {
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
+  min-height: 2.75rem;
   padding: 0;
   transition: opacity 0.2s ease;
 }
@@ -831,6 +848,10 @@ a[x-apple-data-detectors] {
   flex-shrink: 0;
   min-height: 3.35rem;
   padding-inline: 1.45rem;
+}
+
+.nav-reserve-compact {
+  display: none;
 }
 
 .menu-button {
@@ -2649,29 +2670,36 @@ a[x-apple-data-detectors] {
   opacity: 1;
 }
 
-@media (max-width: 1100px) {
-  .nav-link-button {
-    display: none;
+/* Small laptops: keep the whole menu on one line */
+@media (max-width: 1240px) {
+  .nav-links {
+    gap: 0;
   }
 
-  .settings-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .techniques-grid,
-  .review-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .media-grid,
-  .voucher-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .nav-links .nav-link-button {
+    padding-inline: 0.75rem;
   }
 }
 
-@media (max-width: 820px) {
-  .app-main {
-    padding-top: 6rem;
+@media (max-width: 1100px) {
+  /* Phones and tablets: links in a menu, booking always one tap away */
+  .nav-reserve-compact {
+    display: inline-flex;
+    margin-left: auto;
+    min-height: 3rem;
+    padding: 0.6rem 1.25rem;
+  }
+
+  .app-nav {
+    gap: 0.6rem;
+  }
+
+  .nav-panel .nav-reserve-button {
+    display: none;
+  }
+
+  .nav-backdrop.dimmed {
+    background: rgba(20, 28, 31, 0.28);
   }
 
   .menu-button {
@@ -2682,15 +2710,15 @@ a[x-apple-data-detectors] {
 
   .nav-panel {
     position: absolute;
-    top: calc(100% + 0.8rem);
-    left: 1rem;
-    right: 1rem;
+    top: calc(100% + 0.6rem);
+    right: 0;
+    width: min(100%, 24rem);
     display: none;
     flex-direction: column;
     align-items: stretch;
     padding: 1rem;
     border-radius: var(--radius-xl);
-    background: rgba(255, 252, 247, 0.98);
+    background: #fffcf7;
     border: 1px solid rgba(255, 255, 255, 0.8);
     box-shadow: var(--shadow);
     /* Fix: keep the open menu within the viewport and let it scroll so the
@@ -2698,6 +2726,7 @@ a[x-apple-data-detectors] {
     max-height: calc(100vh - 6rem);
     max-height: calc(100dvh - 6rem);
     overflow-y: auto;
+    scrollbar-width: thin;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
@@ -2731,7 +2760,6 @@ a[x-apple-data-detectors] {
   }
 
   .nav-link-button {
-    display: inline-flex;
     justify-content: flex-start;
   }
 
@@ -2746,6 +2774,7 @@ a[x-apple-data-detectors] {
 
   .nav-account-label {
     display: inline;
+    margin-right: auto;
   }
 
   .user-menu-dropdown {
@@ -2753,6 +2782,26 @@ a[x-apple-data-detectors] {
     margin-top: 0.5rem;
     box-shadow: none;
     border: 1px solid var(--line);
+  }
+
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .techniques-grid,
+  .review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .media-grid,
+  .voucher-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .app-main {
+    padding-top: 6rem;
   }
 
   .review-card-modern,

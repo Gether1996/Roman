@@ -16,6 +16,7 @@ export const store = reactive({
   // Editable website content (texts, prices, therapists...) from the admin panel.
   content: null,
   bookingRules: { lead_days: 2 },
+  homeMedia: { gallery: true, vouchers: true },
   authModalMode: null,
   async bootstrap() {
     const data = await fetchJSON('/api/bootstrap/');
@@ -25,6 +26,7 @@ export const store = reactive({
     this.user = data.user || this.user;
     if (data.content) this.content = data.content;
     if (data.booking_rules) this.bookingRules = data.booking_rules;
+    if (data.home_media) this.homeMedia = data.home_media;
     this.isBootstrapped = true;
     return data;
   },
@@ -46,4 +48,18 @@ export function tr(value, lang = store.language) {
 /** Shortcut to a content section with a safe fallback. */
 export function section(name, fallback = {}) {
   return (store.content && store.content[name]) || fallback;
+}
+
+/** Is this homepage section really shown? Links to hidden or empty sections would lead nowhere. */
+export function hasHomeSection(id) {
+  const visible = (name) => section('sections')[name]?.visible !== false;
+  const listed = (name) => section(name, []).some((item) => item.visible !== false);
+  if (id === 'services') return visible('therapists') && listed('therapists');
+  if (id === 'techniques') return visible('techniques') && listed('techniques');
+  if (id === 'pricing') {
+    return visible('pricing') && (section('services', []).some((s) => s.active !== false)
+      || section('passes', []).some((p) => p.enabled !== false && p.show_on_home !== false));
+  }
+  if (id === 'gallery' || id === 'vouchers') return visible(id) && store.homeMedia[id];
+  return visible(id);
 }

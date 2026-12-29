@@ -2,7 +2,8 @@ const { defineComponent, ref, computed, onMounted } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON } from '../utils/api.js';
-import { store, tr, section } from '../store.js';
+import { store, tr, section, hasHomeSection } from '../store.js';
+import { setHomeLoading, scrollToHomeSection } from '../utils/homeScroll.js';
 import { RichText, parseRichText } from '../components/RichText.js';
 
 // All texts, prices, therapists and techniques come from the admin panel
@@ -68,6 +69,7 @@ export const HomeView = defineComponent({
       loading.value = true;
       try {
         homepage.value = await fetchJSON('/api/homepage/');
+        store.homeMedia = { gallery: homepage.value.photos.length > 0, vouchers: homepage.value.vouchers.length > 0 };
       } finally {
         loading.value = false;
       }
@@ -115,19 +117,12 @@ export const HomeView = defineComponent({
       await loadHomepage();
     }
 
-    function scrollToSection(sectionId) {
-      const element = document.getElementById(sectionId);
-      if (!element) return;
-      const top = element.getBoundingClientRect().top + window.scrollY - 104;
-      window.scrollTo({ top, behavior: 'smooth' });
-    }
-
     /** Handles admin-configured link targets: '#section', '/path', 'https://…', 'mailto:'… */
     function followTarget(event, target) {
       if (!target) return;
       if (target.startsWith('#')) {
         event.preventDefault();
-        scrollToSection(target.slice(1));
+        scrollToHomeSection(target.slice(1));
       }
     }
 
@@ -135,12 +130,22 @@ export const HomeView = defineComponent({
       return target && target.startsWith('/') && !target.startsWith('//');
     }
 
-    onMounted(loadHomepage);
+    /** False for '#section' links whose section is hidden or empty. */
+    function leadsSomewhere(target) {
+      return !!target && (!target.startsWith('#') || hasHomeSection(target.slice(1)));
+    }
+
+    onMounted(() => {
+      setHomeLoading(loadHomepage());
+      // Links from outside, e.g. masazevlcince.sk/#pricing
+      const linked = window.location.hash.slice(1);
+      if (linked) scrollToHomeSection(linked);
+    });
 
     return {
       store, t, locale, tr, S, loading, homepage, hero, general, contact, promo, therapists, techniqueList, techniqueMap, priceGroups,
       reviewWorkers, workerColor, selectedTechnique, selectedPhoto, activeTechnique, reviewModalOpen, reviewForm,
-      openReviewModal, submitReview, deleteReview, scrollToSection, followTarget, isInternal, parseRichText,
+      openReviewModal, submitReview, deleteReview, scrollToHomeSection, hasHomeSection, leadsSomewhere, followTarget, isInternal, parseRichText,
     };
   },
   template: `
@@ -156,7 +161,7 @@ export const HomeView = defineComponent({
           <p v-if="tr(hero.subtitle)" class="page-hero-sub">{{ tr(hero.subtitle) }}</p>
           <div class="hero-actions hero-actions-centered">
             <router-link class="btn btn-primary-strong" to="/reservation/">{{ tr(hero.cta_primary) || t('home.ctaPrimary') }}</router-link>
-            <a v-if="tr(hero.cta_secondary)" class="btn btn-secondary-soft" href="#services" @click.prevent="scrollToSection('services')">{{ tr(hero.cta_secondary) }}</a>
+            <a v-if="tr(hero.cta_secondary) && hasHomeSection('services')" class="btn btn-secondary-soft" href="#services" @click.prevent="scrollToHomeSection('services')">{{ tr(hero.cta_secondary) }}</a>
           </div>
         </div>
       </section>
@@ -167,7 +172,7 @@ export const HomeView = defineComponent({
             <i class="fa-solid fa-tree promo-tree is-small"></i><span class="promo-tree-main"><i class="fa-solid fa-star promo-star"></i><i class="fa-solid fa-tree promo-tree"></i></span><i class="fa-solid fa-tree promo-tree is-small"></i>
           </span>
           <span class="promo-text"><i v-if="promo.icon && promo.style !== 'festive'" class="fa-solid" :class="promo.icon"></i> {{ tr(promo.text) }}</span>
-          <template v-if="tr(promo.button) && promo.target">
+          <template v-if="tr(promo.button) && leadsSomewhere(promo.target)">
             <router-link v-if="isInternal(promo.target)" class="btn btn-secondary-soft" :to="promo.target">{{ tr(promo.button) }}</router-link>
             <a v-else class="btn btn-secondary-soft" :href="promo.target" @click="followTarget($event, promo.target)"
                :target="promo.target.startsWith('http') ? '_blank' : null" :rel="promo.target.startsWith('http') ? 'noopener' : null">{{ tr(promo.button) }}</a>
@@ -175,7 +180,7 @@ export const HomeView = defineComponent({
         </div>
       </section>
 
-      <section v-if="S('therapists').visible !== false && therapists.length" class="section-block container-shell" id="services">
+      <section v-if="hasHomeSection('services')" class="section-block container-shell" id="services">
         <div class="therapist-grid">
           <article v-for="therapist in therapists" :key="therapist.key" class="therapist-card-modern glass-panel" v-reveal>
             <div class="therapist-visual">
@@ -195,7 +200,7 @@ export const HomeView = defineComponent({
         </div>
       </section>
 
-      <section v-if="S('techniques').visible !== false && techniqueList.length" class="section-block container-shell" id="techniques">
+      <section v-if="hasHomeSection('techniques')" class="section-block container-shell" id="techniques">
         <div class="section-header" v-reveal>
           <span v-if="tr(S('techniques').kicker)" class="section-kicker">{{ tr(S('techniques').kicker) }}</span>
           <h2>{{ tr(S('techniques').title) }}</h2>
@@ -210,7 +215,7 @@ export const HomeView = defineComponent({
         </div>
       </section>
 
-      <section v-if="S('pricing').visible !== false && (priceGroups.services.length || priceGroups.passes.length)" class="section-block container-shell" id="pricing">
+      <section v-if="hasHomeSection('pricing')" class="section-block container-shell" id="pricing">
         <div class="section-header" v-reveal>
           <span v-if="tr(S('pricing').kicker)" class="section-kicker">{{ tr(S('pricing').kicker) }}</span>
           <h2>{{ tr(S('pricing').title) }}</h2>
@@ -308,7 +313,7 @@ export const HomeView = defineComponent({
           <div class="business-panel business-panel-wide glass-panel" v-reveal>
             <h2>{{ tr(S('business').title) }}</h2>
             <p>{{ tr(S('business').text) }}</p>
-            <a v-if="tr(S('business').button) && S('business').button_link" class="btn btn-primary-strong business-cta"
+            <a v-if="tr(S('business').button) && leadsSomewhere(S('business').button_link)" class="btn btn-primary-strong business-cta"
                :href="S('business').button_link" @click="followTarget($event, S('business').button_link)">{{ tr(S('business').button) }}</a>
           </div>
         </div>
