@@ -3,6 +3,7 @@ const { useI18n } = VueI18n;
 
 import { store, section, hasHomeSection } from '../store.js';
 import { fetchJSON } from '../utils/api.js';
+import { ask, tell } from '../utils/ask.js';
 import { scrollToHomeSection } from '../utils/homeScroll.js';
 
 export const AppNavbar = defineComponent({
@@ -36,7 +37,7 @@ export const AppNavbar = defineComponent({
         store.language = language;
         store.notice = ''; // written in the previous one
       } catch (error) {
-        window.Swal.fire({ icon: 'error', title: t('nav.languageFailed'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
+        tell({ title: t('nav.languageFailed') });
       } finally {
         switchingLanguage.value = false;
       }
@@ -72,7 +73,7 @@ export const AppNavbar = defineComponent({
 
     /** Esc closes the innermost open menu and returns the focus to its button. */
     function onKeydown(event) {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('.modal-shell')) return; // a window over the menu closes first
       if (userMenuOpen.value) {
         userMenuOpen.value = false;
         accountButton.value?.focus();
@@ -94,18 +95,7 @@ export const AppNavbar = defineComponent({
     }
 
     async function confirmLogout() {
-      const result = await window.Swal.fire({
-        title: t('auth.confirmLogout'),
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: t('nav.logout'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#0f7e7a',
-      });
-
-      if (result.isConfirmed) {
-        window.location.href = '/logout/';
-      }
+      if (await ask({ title: t('auth.confirmLogout'), confirm: t('nav.logout'), cancel: t('common.cancel') })) window.location.href = '/logout/';
     }
 
     return {

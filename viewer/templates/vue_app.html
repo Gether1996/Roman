@@ -70,7 +70,7 @@
             var timer;
             function onError(event) {
                 var file = event.target !== window && event.target;
-                if (!file || (file.tagName === 'SCRIPT' && !file.hasAttribute('data-optional'))) fail();
+                if (!file || file.tagName === 'SCRIPT') fail();
             }
             function fail() {
                 clearTimeout(timer);
@@ -94,7 +94,6 @@
     </script>
     <noscript><style>.boot{display:none}</style>{% if language_code == 'en' %}Please turn on JavaScript, this website needs it to work.{% else %}Pre správne fungovanie stránky je potrebné povoliť JavaScript.{% endif %}</noscript>
 
-    <script src="{% static 'scripts/sweetalert2@11.js' %}" data-optional></script>
     <script src="{% static 'scripts/vue3.global.prod.js' %}"></script>
     <script src="{% static 'scripts/vue-router4.global.prod.js' %}"></script>
     <script src="{% static 'scripts/vue-i18n9.global.prod.js' %}"></script>

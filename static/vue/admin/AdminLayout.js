@@ -3,6 +3,7 @@ const { defineComponent, ref, computed, onMounted, onBeforeUnmount, watch } = Vu
 
 import { store } from '../store.js';
 import { fetchJSON } from '../utils/api.js';
+import { AToasts } from './components.js';
 import { api, ui, confirmDialog, errorMessage, setShowEnglish, todayISO, relativeDay } from './ui.js';
 import { dirtyEditors } from './useContent.js';
 
@@ -102,7 +103,7 @@ const AdminLogin = defineComponent({
 
 export const AdminLayout = defineComponent({
   name: 'AdminLayout',
-  components: { AdminLogin },
+  components: { AdminLogin, AToasts },
   setup() {
     const route = VueRouter.useRoute();
     const router = VueRouter.useRouter();
@@ -144,7 +145,7 @@ export const AdminLayout = defineComponent({
     const removeGuard = router.beforeEach(async (to, from) => {
       if (!from.path.startsWith('/sprava') || to.path === from.path) return true;
       if (dirtyEditors.size) {
-        const ok = await confirmDialog({ title: 'Máte neuložené zmeny', text: 'Ak odídete, zmeny sa stratia.', confirm: 'Odísť bez uloženia', danger: true, icon: 'warning' });
+        const ok = await confirmDialog({ title: 'Máte neuložené zmeny', text: 'Ak odídete, zmeny sa stratia.', confirm: 'Odísť bez uloženia', danger: true });
         if (!ok) return false;
         dirtyEditors.clear();
       }
@@ -225,12 +226,7 @@ export const AdminLayout = defineComponent({
         </main>
       </div>
 
-      <div class="adm-toasts" aria-live="polite">
-        <div v-for="t in ui.toasts" :key="t.id" class="adm-toast" :class="'is-' + t.type">
-          <i class="fa-solid" :class="t.type === 'error' ? 'fa-circle-exclamation' : t.type === 'info' ? 'fa-circle-info' : 'fa-circle-check'"></i>
-          <span>{{ t.message }}</span>
-        </div>
-      </div>
+      <a-toasts />
     </div>
   `,
 });

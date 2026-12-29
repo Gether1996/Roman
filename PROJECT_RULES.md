@@ -12,7 +12,7 @@ A **massage booking web application** for a massage salon called "Masáže Vlči
 |---|---|
 | Backend | Django 4.2, Python 3.10 |
 | Database | MySQL (via `mysql-connector-django`), hosted at `mail.314.sk` |
-| Frontend | Django templates, Bootstrap 5, jQuery 3.6, FullCalendar 6.1.9, SweetAlert2 |
+| Frontend | Vue 3 + Vue Router + Vue I18n without a build (`static/vue`), Bootstrap 5 (CSS only), FullCalendar 6.1.9 |
 | Static files | WhiteNoise (`CompressedManifestStaticFilesStorage`) |
 | Email | SMTP via `mail.314.sk`, port 587 (TLS) |
 | Deployment | Docker + Docker Compose, Nginx in front (port 9000 → 8000) |
@@ -50,7 +50,6 @@ static/                  ← CSS, JS, FontAwesome, images
 ### `viewer` — core app
 - Contains all models, page views, templates, context processors.
 - Template directory: `viewer/templates/` (registered via `APP_DIRS = True`).
-- Custom template tag: `viewer/templatetags/language_switch.py` — provides `switch_language_url`.
 
 ### `accounts` — authentication app
 - Custom user model: `accounts.CustomUser` (extends `AbstractUser`).
@@ -354,9 +353,15 @@ Hours stored as `HH:MM` strings.
 
 ## 12. Frontend Rules
 
-- **Bootstrap 5** for layout and components.
-- **jQuery 3.6** for DOM manipulation and AJAX.
-- **SweetAlert2** for alerts and confirmations of the older pages. New ones use `ConfirmDialog.js` (keyboard and focus from `utils/dialog.js`), the profile has no SweetAlert window. A short success message that needs no answer: `store.notify(text)` (`SiteToast.js`, announced by screen readers).
+- **Bootstrap 5** only as CSS, its scripts are not in the project. No jQuery and no SweetAlert either, a test guards it.
+- **Every window is ours**, one look for the web (`skin="web"`) and one for `/sprava/` (`panel`):
+  - A question or a result from code: `await ask({ title, lines, field, options, run, confirm, tone })` and `tell({ title, lines })` from `static/vue/utils/ask.js`; in Správa `confirmDialog()` and `promptDialog()` from `admin/ui.js`, which use it.
+    A window with its own content is `ConfirmDialog.js`, a big form or detail in Správa `AModal`. All take the keyboard, focus and the still page from `useDialog()` in `utils/dialog.js`.
+  - What the answer sends goes into `run` / `save`, so it leaves from the open window: a double tap sends it once, sending is visible, after a failure the window stays with the typed text. A final refusal (404, 409) closes it and is thrown to the caller.
+  - Windows may lie over each other: only the top one takes Esc and Tab, focus returns to what opened it. Their height is the part of the screen above the keyboard (`--view-top`, `--view-height`), the buttons stick to their bottom.
+  - Texts are given as text, never as HTML. A dangerous action is `tone: 'danger'` / `danger: true`, the same soft red everywhere. Deleting always asks. `AModal` with `dirty` asks before it throws away what was typed.
+- **Done without a question** = a short message: `store.notify(text)` on the web, `toast()` in Správa. It may not cover the buttons of a window, a selection bar or a bar at the bottom: in Správa it is under the top bar, in an open `AModal` it is a part of it above its buttons.
+  What needs a call to the client (the e-mail did not leave, he has none) is a window with his phone and stays until it is closed.
 - **Overviews** (list with filters, sorting, pages and a selection) use `useListing()` from `static/vue/utils/listing.js` and draw it with `static/vue/components/DataList.js` (`skin` `web` / `panel`); do not write another copy.
   Filters, sorting and the page are in the address, the selection only in memory. Tools appear only when they help: pages from the second page, filters from 7 rows. A narrow list (container query) becomes cards with one "Zoradiť".
   What a filter hides is deleted only when the question before says so. Texts are in the `list.*` section. A list paged on the server can give `DataList` the same object.
@@ -380,9 +385,8 @@ Hours stored as `HH:MM` strings.
   - A page whose file did not come: `router.onError` in `main.js` says it and the visitor stays where he is with everything filled in.
   - `fetchJSON` gives up reading after 20 s, never sending: it may have been done.
   - A window with a text (internal note) stays open with it until it is saved; what is too long is refused with the number of characters, never cut (400 `NOTE_TOO_LONG`).
-- All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
-- JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).
-- `scripts.js` contains shared utilities (including `switchLanguage()`).
+- All API calls from JS use `fetchJSON` (`utils/api.js`) or `api` (`admin/ui.js`), both add the CSRF token.
+- Our JS is in `static/vue/`, `static/scripts/` holds only libraries (Vue, router, i18n, FullCalendar).
 - Languages, dates and plurals: section 7.
 - Dates formatted as `DD.MM.YYYY` in the UI. API sends/receives dates as `YYYY-MM-DD`.
 - Time formatted as `HH:MM` throughout.
@@ -440,6 +444,7 @@ phone or e-mail. "Rezervovať znova" opens step 1 with the same therapist and ma
 The nearest time off is on the first screen. "Uložiť" is after the fields and only for a change; leaving with unsaved hours asks. A change of time off never overwrites hours being edited.
 
 Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin/` has everything ahead and the last 60 days, `CALENDAR_PAST_DAYS` in `general.py`; `/sprava/kalendar` everything):
+- `/api/admin-calendar/` sends with each event also the service, the wish of the client and the internal note (superadmin only), the window of the event shows them.
 - `/api/admin-calendar/` sends `first_day`; for the days before it the page never says "Žiadna rezervácia" but that they are not here, with a link to `/all_reservations/?date=YYYY-MM-DD` (a day) or `?when=past`.
 - What is over has the badge "Prebehla" and no approving or cancelling, only the contact and the detail.
 - In the week the time and the therapist come first and the name after them; colour = therapist, amber = waiting with a stripe in the colour of the therapist.

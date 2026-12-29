@@ -10,7 +10,7 @@ export const SiteToast = defineComponent({
     const top = ref(0);
     watch(() => store.notice, (message) => {
       if (!message) return;
-      const menu = document.querySelector('.app-nav')?.getBoundingClientRect();
+      const menu = document.querySelector('.app-nav, .adm-topbar')?.getBoundingClientRect();
       top.value = Math.max(menu ? menu.bottom : 0, 0) + 10;
     });
     return { store, top };

@@ -1,13 +1,15 @@
 const { defineComponent, reactive, ref, onMounted, onBeforeUnmount, nextTick, watch } = Vue;
 const { useI18n } = VueI18n;
 
-import { fetchJSON } from '../utils/api.js';
-import { store } from '../store.js';
+import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
+import { store, storedMassage } from '../store.js';
 import { loadFullCalendar } from '../utils/assets.js';
-import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
+import { askCancel, tellRefused, tellResult } from '../utils/approval.js';
+import { sendFrom } from '../utils/ask.js';
 import { calendarLocale, eventContent, foldMorning, isPhoneCalendar, localISO, readCalendar, shortTitle, whenParts } from '../utils/calendar.js';
 import { longDate, plainDate, shortDate } from '../utils/dates.js';
-import { escapeHtml, phoneHref } from '../utils/formatters.js';
+import { phoneHref } from '../utils/formatters.js';
+import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { LoadFailed } from '../components/LoadFailed.js';
 
 // The same colours the server gives to the events (Reservation.get_color)
@@ -15,10 +17,9 @@ const COLORS = { Roman: '#0f7e7a', Evka: '#db2777' };
 
 export const CalendarAdminView = defineComponent({
   name: 'CalendarAdminView',
-  components: { LoadFailed },
+  components: { ConfirmDialog, LoadFailed },
   setup() {
     const { t, locale } = useI18n();
-    const router = VueRouter.useRouter();
     const calendarRoot = ref(null);
     const loading = ref(true);
     const failed = ref(false);
@@ -95,55 +96,48 @@ export const CalendarAdminView = defineComponent({
       calendar.addEventSource(data.events || []);
     }
 
-    async function showReservation(event) {
-      const { phone: phoneNumber, email, worker, active } = event.extendedProps;
-      const pending = active !== 'True';
-      const past = localISO(event.end) <= localISO(new Date()); // nothing to approve or cancel any more
-      const day = longDate(event.startStr.slice(0, 10), locale.value);
-      const row = (icon, html) => `<li><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${html}</span></li>`;
-      const describe = `${event.title}, ${day} ${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}`;
-      const link = (to, key) => `<a href="${to}" data-to>${t(key)}</a>`;
-      const result = await window.Swal.fire({
-        titleText: event.title,
-        html: `<ul class="cal-detail">${[
-          row('fa-clock', `${day}<br><strong>${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}</strong>`),
-          row('fa-user', escapeHtml(worker)),
-          phoneNumber ? row('fa-phone', `<a href="${phoneHref(phoneNumber)}">${escapeHtml(phoneNumber)}</a>`) : '',
-          email ? row('fa-envelope', `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>`) : '',
-          row(past ? 'fa-arrow-right' : 'fa-pen', link(`/sprava/rezervacie/${Number(event.id)}`, past ? 'admin.openDetail' : 'admin.editReservation')),
-          past || !pending ? row('fa-calendar-plus', link(`/sprava/rezervacie/nova?po=${Number(event.id)}`, 'admin.nextTerm')) : '',
-        ].join('')}</ul><span class="res-status-badge ${pending ? 'status-pending' : 'status-ok'}">${t(pending ? 'admin.pending' : 'admin.approved')}</span>${past ? ` <span class="res-status-badge status-past">${t('admin.over')}</span>` : ''}`,
-        showConfirmButton: pending && !past,
-        confirmButtonText: t('admin.approve'),
-        confirmButtonColor: '#0f7e7a',
-        showDenyButton: !past,
-        denyButtonText: t('profile.cancelReservation'),
-        denyButtonColor: '#b45309',
-        showCancelButton: true,
-        cancelButtonText: t('common.close'),
-        cancelButtonColor: '#5b686c',
-        didOpen: (popup) => popup.querySelectorAll('[data-to]').forEach((anchor) => anchor.addEventListener('click', (click) => {
-          click.preventDefault();
-          window.Swal.close();
-          router.push(anchor.getAttribute('href'));
-        })),
-      });
+    // The window with the reservation; the question before a cancellation opens over it
+    const detail = reactive({ event: null, busy: false, error: '' });
+    const day = () => longDate(detail.event.date, locale.value);
 
-      const contact = { phone: phoneNumber, email };
+    function showReservation(event) {
+      const { active, ...rest } = event.extendedProps;
+      const [from, to] = [event.startStr, event.endStr].map((time) => time.slice(11, 16));
+      Object.assign(detail, {
+        error: '',
+        event: { ...rest, id: Number(event.id), title: event.title, date: event.startStr.slice(0, 10), from, to, pending: active !== 'True', past: localISO(event.end) <= localISO(new Date()) }, // past: nothing to approve or cancel any more
+      });
+    }
+
+    async function finish(what, response) {
+      const { phone: phoneNumber, email } = detail.event;
+      detail.event = null;
+      await tellResult(t, what, response, { phone: phoneNumber, email });
+    }
+
+    async function refused(error) {
+      detail.event = null;
+      await tellRefused(t, error);
+    }
+
+    async function approve() {
+      const { id } = detail.event;
+      const result = await sendFrom(detail, () => fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id }) }),
+        (error) => localizedBackendMessage(error.data, store.language, t('timeOff.failed')));
+      if (!result) return;
+      await (result.error ? refused(result.error) : finish('approved', result.response));
+      await reloadEvents();
+    }
+
+    async function cancel() {
+      const { id, title, from, to, email } = detail.event;
       try {
-        if (result.isConfirmed) {
-          const response = await fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: event.id }) });
-          await tellResult(t, 'approved', response, contact);
-        } else if (result.isDenied) {
-          const note = await askCancelMessage(t, describe, email);
-          if (note === null) return;
-          const response = await fetchJSON('/deactivate_reservation_by_admin/', { method: 'DELETE', body: JSON.stringify({ id: event.id, note }) });
-          await tellResult(t, 'cancelled', response, contact);
-        } else {
-          return;
-        }
+        const answer = await askCancel(t, `${title}, ${day()}, ${from} – ${to}`, email,
+          (note) => fetchJSON('/deactivate_reservation_by_admin/', { method: 'DELETE', body: JSON.stringify({ id, note }) }));
+        if (!answer) return;
+        await finish('cancelled', answer.response);
       } catch (error) {
-        await tellRefused(t, error);
+        await refused(error);
       }
       await reloadEvents();
     }
@@ -207,7 +201,10 @@ export const CalendarAdminView = defineComponent({
           Object.entries(sizeOptions()).forEach(([option, value]) => calendar.setOption(option, value));
           calendar.changeView(phone.value ? 'timeGridDay' : wideView);
         },
-        eventClick: (info) => showReservation(info.event),
+        eventClick: ({ event, el }) => {
+          el.focus({ preventScroll: true }); // it returns here
+          showReservation(event);
+        },
       });
 
       calendar.render();
@@ -240,6 +237,12 @@ export const CalendarAdminView = defineComponent({
       openNext,
       nextLabel,
       olderLabel,
+      detail,
+      day,
+      approve,
+      cancel,
+      phoneHref,
+      storedMassage,
       t,
     };
   },
@@ -247,7 +250,7 @@ export const CalendarAdminView = defineComponent({
     <section class="page-section container-shell">
       <div class="section-header admin-header cal-header">
         <span class="section-kicker">Admin</span>
-        <h1>{{ t('admin.calendarTitle') }}</h1>
+        <h1 tabindex="-1">{{ t('admin.calendarTitle') }}</h1>
         <button v-if="phone && store.isSuperuser && !loading && !failed" type="button" class="cal-bar-button" :aria-expanded="colours" aria-controls="cal-colours" @click="colours = !colours">{{ t('admin.colours') }}</button>
       </div>
 
@@ -285,6 +288,32 @@ export const CalendarAdminView = defineComponent({
           <div ref="calendarRoot"></div>
         </div>
       </div>
+
+      <confirm-dialog :open="!!detail.event" :title="detail.event?.title" :cancel-label="t('common.close')" :busy="detail.busy" :error="detail.error" fallback=".cal-header h1" @confirm="approve" @close="detail.event = null">
+        <template v-if="detail.event">
+          <ul class="cal-detail">
+            <li><i class="fa-solid fa-clock" aria-hidden="true"></i><span>{{ day() }}<br><strong>{{ detail.event.from }} – {{ detail.event.to }}</strong></span></li>
+            <li><i class="fa-solid fa-user" aria-hidden="true"></i><span>{{ [detail.event.worker, storedMassage(detail.event.massage_name)].filter(Boolean).join(' · ') }}</span></li>
+            <li v-if="detail.event.phone"><i class="fa-solid fa-phone" aria-hidden="true"></i><span><a :href="phoneHref(detail.event.phone)">{{ detail.event.phone }}</a></span></li>
+            <li v-if="detail.event.email"><i class="fa-solid fa-envelope" aria-hidden="true"></i><span><a :href="'mailto:' + detail.event.email">{{ detail.event.email }}</a></span></li>
+            <li v-if="detail.event.special_request"><i class="fa-solid fa-comment" aria-hidden="true"></i><span><b>{{ t('admin.client') }}:</b> {{ detail.event.special_request }}</span></li>
+            <li v-if="detail.event.personal_note"><i class="fa-solid fa-note-sticky" aria-hidden="true"></i><span><b>{{ t('admin.internalNote') }}:</b> {{ detail.event.personal_note }}</span></li>
+            <li><i class="fa-solid" :class="detail.event.past ? 'fa-arrow-right' : 'fa-pen'" aria-hidden="true"></i><span><router-link :to="'/sprava/rezervacie/' + detail.event.id">{{ t(detail.event.past ? 'admin.openDetail' : 'admin.editReservation') }}</router-link></span></li>
+            <li v-if="detail.event.past || !detail.event.pending"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i><span><router-link :to="{ path: '/sprava/rezervacie/nova', query: { po: detail.event.id } }">{{ t('admin.nextTerm') }}</router-link></span></li>
+          </ul>
+          <p class="cal-detail-state">
+            <span class="res-status-badge" :class="detail.event.pending ? 'status-pending' : 'status-ok'">{{ t(detail.event.pending ? 'admin.pending' : 'admin.approved') }}</span>
+            <span v-if="detail.event.past" class="res-status-badge status-past">{{ t('admin.over') }}</span>
+          </p>
+        </template>
+        <template v-if="detail.event" #actions="{ css }">
+          <button type="button" :class="css.cancel" :disabled="detail.busy" @click="detail.event = null">{{ t('common.close') }}</button>
+          <template v-if="!detail.event.past">
+            <button type="button" class="btn btn-danger-soft" :disabled="detail.busy" @click="cancel">{{ t('profile.cancelReservation') }}</button>
+            <button v-if="detail.event.pending" type="submit" class="btn btn-primary-strong" :disabled="detail.busy"><i v-if="detail.busy" class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>{{ t(detail.busy ? 'common.loading' : 'admin.approve') }}</button>
+          </template>
+        </template>
+      </confirm-dialog>
     </section>
   `,
 });

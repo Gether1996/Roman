@@ -56,7 +56,6 @@ export const ServicesView = defineComponent({
         text: `„${item.name?.sk || item.backend_name || 'Bez názvu'}“ sa prestane zobrazovať v rezervácii. Existujúce rezervácie zostanú nezmenené.`,
         confirm: 'Odstrániť',
         danger: true,
-        icon: 'warning',
       });
       if (ok) draft.services.splice(index, 1);
     }
@@ -96,7 +95,6 @@ export const ServicesView = defineComponent({
           : 'Permanentka sa prestane zobrazovať na webe.',
         confirm: 'Odstrániť',
         danger: true,
-        icon: 'warning',
       });
       if (!ok) return;
       used.forEach((s) => { s.pass_id = ''; });

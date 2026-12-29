@@ -2,10 +2,11 @@ const { computed, defineComponent, nextTick, reactive, ref, onBeforeUnmount, onM
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
+import { ask, tell } from '../utils/ask.js';
 import { searchedMassages, store, storedMassage } from '../store.js';
-import { askCancelMessage, tellRefused, tellResult } from '../utils/approval.js';
+import { askCancel, tellRefused, tellResult } from '../utils/approval.js';
 import { dateTime, isoOf, longDate, plainDate, shortDate, typedDate } from '../utils/dates.js';
-import { escapeHtml, phoneHref } from '../utils/formatters.js';
+import { phoneHref } from '../utils/formatters.js';
 import { LoadFailed } from '../components/LoadFailed.js';
 
 // Stored in Slovak, so the values stay whatever the language of the page is; only the text is translated
@@ -174,130 +175,75 @@ export const AllReservationsView = defineComponent({
 
     const describe = (reservation) => `${reservation.name_surname}, ${longDate(isoOf(reservation.date), locale.value)}, ${hours(reservation)}`;
 
-    async function showFailure(error) {
-      loadReservations(pagination.current_page);
-      await tellRefused(t, error);
+    /** Sent from the open window -> the answer of the server, or null when nothing was done. The list then shows how it is now. */
+    async function decide(question) {
+      try {
+        const answer = await question;
+        if (!answer) return null;
+        loadReservations(pagination.current_page);
+        return answer.response;
+      } catch (error) {
+        loadReservations(pagination.current_page);
+        tellRefused(t, error);
+        return null;
+      }
     }
 
-    async function promptDeactivate(reservation) {
-      const note = await askCancelMessage(t, describe(reservation), reservation.email);
-      if (note === null) return;
+    const FALLBACK = '.reservations-page h1'; // the row may be gone
 
-      try {
-        const response = await fetchJSON('/deactivate_reservation_by_admin/', {
-          method: 'DELETE',
-          body: JSON.stringify({ id: reservation.id, note }),
-        });
-        loadReservations(pagination.current_page);
-        tellResult(t, 'cancelled', response, { phone: reservation.phone_number, email: reservation.email });
-      } catch (error) {
-        showFailure(error);
-      }
+    async function promptDeactivate(reservation) {
+      const response = await decide(askCancel(t, describe(reservation), reservation.email, (note) => fetchJSON('/deactivate_reservation_by_admin/', {
+        method: 'DELETE',
+        body: JSON.stringify({ id: reservation.id, note }),
+      })));
+      if (response) tellResult(t, 'cancelled', response, { phone: reservation.phone_number, email: reservation.email });
     }
 
     async function promptApprove(reservation) {
-      const result = await window.Swal.fire({
+      const response = await decide(ask({
         title: t('admin.approveConfirm'),
-        text: describe(reservation),
-        showCancelButton: true,
-        confirmButtonText: t('admin.approve'),
-        cancelButtonText: t('reservation.back'),
-        confirmButtonColor: '#0f7e7a',
-      });
-
-      if (!result.isConfirmed) {
-        return;
-      }
-
-      try {
-        const response = await fetchJSON('/approve_reservation/', {
-          method: 'POST',
-          body: JSON.stringify({ id: reservation.id }),
-        });
-        loadReservations(pagination.current_page);
-        tellResult(t, 'approved', response, { phone: reservation.phone_number, email: reservation.email });
-      } catch (error) {
-        showFailure(error);
-      }
+        lines: [describe(reservation)],
+        confirm: t('admin.approve'),
+        cancel: t('reservation.back'),
+        fallback: FALLBACK,
+        run: () => fetchJSON('/approve_reservation/', { method: 'POST', body: JSON.stringify({ id: reservation.id }) }),
+      }));
+      if (response) tellResult(t, 'approved', response, { phone: reservation.phone_number, email: reservation.email });
     }
 
-    async function promptDelete(reservation) {
-      const result = await window.Swal.fire({
-        title: t('admin.deleteConfirm'),
-        text: describe(reservation),
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: t('common.delete'),
-        cancelButtonText: t('reservation.back'),
-        confirmButtonColor: '#b83b5e',
-      });
+    const promptDelete = (reservation) => decide(ask({
+      title: t('admin.deleteConfirm'),
+      lines: [describe(reservation)],
+      confirm: t('common.delete'),
+      cancel: t('reservation.back'),
+      tone: 'danger',
+      fallback: FALLBACK,
+      run: () => fetchJSON('/delete_reservation/', { method: 'DELETE', body: JSON.stringify({ id: reservation.id }) }),
+    }));
 
-      if (!result.isConfirmed) {
-        return;
-      }
-
-      try {
-        const response = await fetchJSON('/delete_reservation/', {
-          method: 'DELETE',
-          body: JSON.stringify({ id: reservation.id }),
-        });
-        if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response });
-        loadReservations(pagination.current_page);
-      } catch (error) {
-        showFailure(error);
-      }
-    }
-
-    async function promptNote(reservation) {
-      const result = await window.Swal.fire({
-        title: t('admin.addNoteFull'),
-        input: 'textarea',
-        inputValue: reservation.personal_note || '',
-        showLoaderOnConfirm: true,
-        // The window stays open with the text until it is saved
-        preConfirm: (note) => fetchJSON('/add_personal_note/', { method: 'POST', body: JSON.stringify({ id: reservation.id, note: note || '' }) })
-          .then((response) => { if (response.status !== 'success') throw Object.assign(new Error('Refused'), { data: response }); })
-          .catch((error) => window.Swal.showValidationMessage(localizedBackendMessage(error.data, store.language, t('admin.noteFailed')))),
-        showCancelButton: true,
-        confirmButtonText: t('common.save'),
-        cancelButtonText: t('reservation.back'),
-        confirmButtonColor: '#0f7e7a',
-      });
-
-      if (result.isConfirmed) loadReservations(pagination.current_page);
-    }
+    const promptNote = (reservation) => decide(ask({
+      title: t('admin.addNoteFull'),
+      lines: [describe(reservation)],
+      field: { value: reservation.personal_note, multiline: true }, // too long is told by the server, the browser would cut it
+      confirm: t('common.save'),
+      cancel: t('reservation.back'),
+      run: (note) => fetchJSON('/add_personal_note/', { method: 'POST', body: JSON.stringify({ id: reservation.id, note }) }),
+      explain: (error) => localizedBackendMessage(error.data, store.language, t('admin.noteFailed')),
+    }));
 
     async function promptResend(reservation) {
       if (!reservation.email) {
-        window.Swal.fire({ icon: 'info', title: t('admin.resendNoEmail'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
+        tell({ title: t('admin.resendNoEmail') });
         return;
       }
-      const result = await window.Swal.fire({
+      const response = await decide(ask({
         title: t('admin.resend'),
-        html: `${t('admin.resendConfirm')}<br><strong>${escapeHtml(reservation.email)}</strong>`,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('reservation.back'),
-        confirmButtonColor: '#0f7e7a',
-      });
-      if (!result.isConfirmed) {
-        return;
-      }
-      try {
-        const response = await fetchJSON('/resend_confirmation/', {
-          method: 'POST',
-          body: JSON.stringify({ id: reservation.id }),
-        });
-        window.Swal.fire({
-          icon: 'success',
-          title: localizedBackendMessage(response, store.language, t('common.confirm')),
-          confirmButtonText: t('common.close'),
-          confirmButtonColor: '#0f7e7a',
-        });
-      } catch (error) {
-        showFailure(error);
-      }
+        lines: [t('admin.resendConfirm'), { text: reservation.email, strong: true }],
+        confirm: t('common.confirm'),
+        cancel: t('reservation.back'),
+        run: () => fetchJSON('/resend_confirmation/', { method: 'POST', body: JSON.stringify({ id: reservation.id }) }),
+      }));
+      if (response) store.notify(localizedBackendMessage(response, store.language, t('common.confirm')));
     }
 
     function isCancelledRes(r) {
@@ -407,7 +353,7 @@ export const AllReservationsView = defineComponent({
     <section class="page-section container-shell page-section-wide reservations-page">
       <div class="section-header admin-header">
         <span class="section-kicker">Admin</span>
-        <h1>{{ t('admin.reservationsTitle') }}</h1>
+        <h1 tabindex="-1">{{ t('admin.reservationsTitle') }}</h1>
       </div>
 
       <div v-if="!store.isSuperuser" class="glass-panel centered-copy">

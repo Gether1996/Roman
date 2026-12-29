@@ -112,7 +112,7 @@ export const BannerView = defineComponent({
 
     async function removeCampaign(index) {
       const campaign = draft.promo.campaigns[index];
-      if (!(await confirmDialog({ title: `Odstrániť akciu „${campaign.name || 'bez názvu'}“?`, confirm: 'Odstrániť', danger: true, icon: 'warning' }))) return;
+      if (!(await confirmDialog({ title: `Odstrániť akciu „${campaign.name || 'bez názvu'}“?`, confirm: 'Odstrániť', danger: true }))) return;
       draft.promo.campaigns.splice(index, 1);
     }
 

@@ -102,16 +102,14 @@ export const MediaView = defineComponent({
     }
 
     async function remove(item) {
-      const ok = await confirmDialog({
+      const question = {
         title: 'Vymazať obrázok?',
         text: 'Obrázok sa natrvalo odstráni z webu. Ak ho chcete len dočasne schovať, použite prepínač „Zobraziť na webe“.',
         confirm: 'Vymazať',
         danger: true,
-        icon: 'warning',
-      });
-      if (!ok) return;
+      };
       try {
-        await api.del(`/api/admin/media/${kind.value}/${item.id}/`);
+        if (!(await confirmDialog({ ...question, run: () => api.del(`/api/admin/media/${kind.value}/${item.id}/`) }))) return;
         items.value = items.value.filter((i) => i.id !== item.id);
         counts.value[kind.value] = items.value.length;
         toast('Obrázok bol vymazaný.');

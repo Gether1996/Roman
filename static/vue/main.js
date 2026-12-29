@@ -8,6 +8,8 @@ import { AuthModal } from './components/AuthModal.js';
 import { SiteFooter } from './components/SiteFooter.js';
 import { CookieBanner } from './components/CookieBanner.js';
 import { SiteToast } from './components/SiteToast.js';
+import { AskWindows } from './components/AskWindows.js';
+import { closeQuestions } from './utils/ask.js';
 import { HomeView } from './views/HomeView.js';
 import { ReservationView } from './views/ReservationView.js';
 import { ProfileView } from './views/ProfileView.js';
@@ -125,7 +127,7 @@ router.afterEach((to) => { if (isReady) updateTitle(to); });
 
 const AppRoot = defineComponent({
   name: 'AppRoot',
-  components: { AppNavbar, AuthModal, SiteFooter, CookieBanner, SiteToast },
+  components: { AppNavbar, AuthModal, SiteFooter, CookieBanner, SiteToast, AskWindows },
   setup() {
     const route = VueRouter.useRoute();
     const isAdmin = computed(() => route.path.startsWith('/sprava'));
@@ -136,12 +138,14 @@ const AppRoot = defineComponent({
       document.documentElement.lang = admin ? 'sk' : language;
       updateTitle(route);
     }, { immediate: true });
+    watch(() => route.path, closeQuestions);
     return { isAdmin };
   },
   template: `
     <template v-if="isAdmin">
       <router-view />
       <site-toast />
+      <ask-windows />
     </template>
     <div v-else class="app-shell">
       <app-navbar />
@@ -152,6 +156,7 @@ const AppRoot = defineComponent({
       <auth-modal />
       <cookie-banner />
       <site-toast />
+      <ask-windows />
     </div>
   `,
 });

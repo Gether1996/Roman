@@ -2,7 +2,7 @@ const { defineComponent, ref, reactive, computed, watch, nextTick, onMounted } =
 const { useI18n } = VueI18n;
 
 import {
-  api, ui, toast, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, errorMessage,
+  api, ui, tellToCall, toast, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, errorMessage,
   fmtDate, fmtDateTime, relativeDay, weekday, nowISO, shortDate, todayISO, addDaysISO, plural, formatPrice, minutesLabel, STATUS_META,
 } from '../ui.js';
 import { adminComponents } from '../components.js';
@@ -11,7 +11,7 @@ import { store } from '../../store.js';
 import { ClientPicker } from '../../components/ClientPicker.js';
 import { addMinutes, mayFit, startsFor } from '../../utils/booking.js';
 import { lastChoice, useClientChoice } from '../../utils/clients.js';
-import { escapeHtml, phoneHref } from '../../utils/formatters.js';
+import { phoneHref } from '../../utils/formatters.js';
 import { weeksAfter } from '../../utils/nextVisit.js';
 import { LoadFailed } from '../../components/LoadFailed.js';
 import { HistoryEntry } from './HistoryView.js';
@@ -68,8 +68,11 @@ const ReservationDetail = defineComponent({
         special_request: r.special_request, personal_note: r.personal_note, notify: !!r.email,
       });
       conflicts.value = [];
+      untouched = JSON.stringify(form);
       editing.value = true;
     }
+    let untouched = '';
+    const dirty = computed(() => editing.value && JSON.stringify(form) !== untouched);
 
     function pickService(event) {
       const service = services.value.find((s) => s.id === event.target.value);
@@ -125,11 +128,12 @@ const ReservationDetail = defineComponent({
 
     async function approve() {
       const r = reservation.value;
-      if (over.value) {
-        if (!(await confirmDialog({ title: 'Označiť ako schválenú?', text: 'Termín už prebehol, klientovi nič neodíde.', confirm: 'Označiť' }))) return;
-      } else if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' }))) return;
+      const question = over.value ? { title: 'Označiť ako schválenú?', text: 'Termín už prebehol, klientovi nič neodíde.', confirm: 'Označiť' }
+        : { title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' };
       try {
-        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
+        const response = await confirmDialog({ ...question, run: () => api.post('/approve_reservation/', { id: r.id }) });
+        if (!response) return;
+        toastApproved(response, r.phone_number);
       } catch (error) { toastRefused(error); }
       await load(); // also after a refusal: somebody else was faster
       emit('changed');
@@ -138,26 +142,28 @@ const ReservationDetail = defineComponent({
     async function cancel() {
       const r = reservation.value;
       const past = over.value;
-      const note = await promptDialog(past ? {
+      const question = past ? {
         title: 'Označiť ako zrušenú?', label: 'Dôvod (nepovinné). Termín už prebehol, klientovi e-mail neodíde.', confirm: 'Označiť', cancel: 'Späť', textarea: true, maxLength: 254,
       } : {
         title: 'Zrušiť rezerváciu?',
         label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)',
         confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254,
-      });
-      if (note === null) return;
+      };
+      let response;
+      const save = async (note) => { response = await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }); return response; };
       try {
-        toastEmailed(past ? 'Rezervácia je označená ako zrušená.' : 'Rezervácia bola zrušená, termín je opäť voľný.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
-        await load();
-        emit('changed');
+        if (await promptDialog({ ...question, danger: true, save }) === null) return;
+        toastEmailed(past ? 'Rezervácia je označená ako zrušená.' : 'Rezervácia bola zrušená, termín je opäť voľný.', response, r.phone_number);
       } catch (error) { toastError(error); }
+      await load(); // also after a refusal: the client was faster
+      emit('changed');
     }
 
     async function remove() {
       const r = reservation.value;
-      if (!(await confirmDialog({ title: 'Natrvalo vymazať rezerváciu?', text: `${r.name_surname}, ${fmtDate(r.date)} ${r.time_from}. Túto akciu nie je možné vrátiť. Ak chcete len uvoľniť termín, použite radšej „Zrušiť“.`, confirm: 'Vymazať natrvalo', danger: true, icon: 'warning' }))) return;
+      const question = { title: 'Natrvalo vymazať rezerváciu?', text: `${r.name_surname}, ${fmtDate(r.date)} ${r.time_from}. Túto akciu nie je možné vrátiť. Ak chcete len uvoľniť termín, použite radšej „Zrušiť“.`, confirm: 'Vymazať natrvalo', danger: true };
       try {
-        await api.del('/delete_reservation/', { id: r.id });
+        if (!(await confirmDialog({ ...question, run: () => api.del('/delete_reservation/', { id: r.id }) }))) return;
         toast('Rezervácia bola vymazaná.');
         emit('changed');
         emit('close');
@@ -167,9 +173,9 @@ const ReservationDetail = defineComponent({
     async function resend() {
       const r = reservation.value;
       if (!r.email) return;
-      if (!(await confirmDialog({ title: 'Znovu odoslať potvrdenie?', text: `Potvrdzovací e-mail sa odošle na ${r.email}.`, confirm: 'Odoslať' }))) return;
       try {
-        const data = await api.post('/resend_confirmation/', { id: r.id });
+        const data = await confirmDialog({ title: 'Znovu odoslať potvrdenie?', text: `Potvrdzovací e-mail sa odošle na ${r.email}.`, confirm: 'Odoslať', run: () => api.post('/resend_confirmation/', { id: r.id }) });
+        if (!data) return;
         toast(data.message_sk || 'Potvrdenie bolo odoslané.');
       } catch (error) {
         toastError(error);
@@ -179,28 +185,30 @@ const ReservationDetail = defineComponent({
 
     async function editNote() {
       const r = reservation.value;
-      const note = await promptDialog({
-        title: 'Interná poznámka', label: 'Vidíte ju len vy, klient nie.', value: r.personal_note || '', textarea: true, maxLength: 0,
-        save: (text) => api.post('/add_personal_note/', { id: r.id, note: text }),
-      });
-      if (note === null) return;
-      r.personal_note = note.trim();
-      toast('Poznámka bola uložená.');
-      emit('changed');
+      try {
+        const note = await promptDialog({
+          title: 'Interná poznámka', label: 'Vidíte ju len vy, klient nie.', value: r.personal_note || '', textarea: true, maxLength: 0,
+          save: (text) => api.post('/add_personal_note/', { id: r.id, note: text }),
+        });
+        if (note === null) return;
+        r.personal_note = note.trim();
+        toast('Poznámka bola uložená.');
+        emit('changed');
+      } catch (error) { toastError(error); }
     }
 
     loadContent().catch(() => null);
     onMounted(load);
 
     return {
-      loading, reservation, history, notes, editing, saving, form, conflicts, services, workerColors, movedAhead, changes, changesOpen,
+      loading, reservation, history, notes, editing, dirty, saving, form, conflicts, services, workerColors, movedAhead, changes, changesOpen,
       over, canFollow, canMiss, missing, setNoShow, phoneHref,
       startEdit, pickService, save, approve, cancel, remove, resend, editNote,
       fmtDate, fmtDateTime, relativeDay, weekday, minutesLabel, formatPrice, STATUS_META, durations: [30, 45, 60, 75, 90, 105, 120, 150, 180],
     };
   },
   template: `
-    <a-modal :title="editing ? 'Upraviť rezerváciu' : 'Detail rezervácie'" wide @close="$emit('close')">
+    <a-modal :title="editing ? 'Upraviť rezerváciu' : 'Detail rezervácie'" wide :dirty="dirty" @close="$emit('close')">
       <div v-if="loading" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>
       <template v-else-if="reservation">
         <template v-if="!editing">
@@ -532,7 +540,7 @@ const NewReservation = defineComponent({
         });
         emit('created');
         if (data.client_email === 'failed') {
-          toast('Rezervácia je vytvorená, ale potvrdenie sa klientovi nepodarilo odoslať. Pošlite ho znova tu v detaile alebo mu zavolajte.', 'error', 12000);
+          tellToCall('Rezervácia je vytvorená.', 'Potvrdenie sa klientovi nepodarilo odoslať. Pošlite ho znova tu v detaile alebo mu zavolajte.', form.phone.trim());
           emit('open', data.reservation_id);
           return;
         }
@@ -565,8 +573,11 @@ const NewReservation = defineComponent({
     });
     loadClients();
 
+    // The next appointment is filled in by itself, there only the note is worth asking about
+    const dirty = computed(() => !!form.note.trim() || (!sourceId && !!(client.value || clientQuery.value.trim())));
+
     return {
-      form, starts, slotsLoading, slotsKnown, dayNote, outsideFree, findDay, setDate, services, saving, error, timeEnd, pickService, submit,
+      form, dirty, starts, slotsLoading, slotsKnown, dayNote, outsideFree, findDay, setDate, services, saving, error, timeEnd, pickService, submit,
       clients, clientsLoading, clientsFailed, clientError, loadClients, client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient,
       lastTimeText, repeated, repeatLast,
       sourceId, source, sourceFailed, sourceLoading, loadSource, savedContact, useSavedContact, serviceOpen, retired, wantedTime, plan, weekLabel, shortDate, weekday,
@@ -574,7 +585,7 @@ const NewReservation = defineComponent({
     };
   },
   template: `
-    <a-modal :title="sourceId ? 'Ďalší termín' : 'Nová rezervácia'" wide @close="$emit('close')">
+    <a-modal :title="sourceId ? 'Ďalší termín' : 'Nová rezervácia'" wide :dirty="dirty" @close="$emit('close')">
       <load-failed v-if="sourceFailed" skin="panel" :busy="sourceLoading" @retry="loadSource" />
       <div v-else-if="sourceLoading" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>
       <template v-else>
@@ -764,9 +775,13 @@ export const ReservationsView = defineComponent({
     const openCreated = (id) => router.replace(`/sprava/rezervacie/${id}`);
 
     async function approve(r) {
-      if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`, confirm: 'Schváliť' }))) return;
       try {
-        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
+        const response = await confirmDialog({
+          title: 'Schváliť rezerváciu?', confirm: 'Schváliť', lines: [{ text: r.name_surname, strong: true }, `${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`],
+          run: () => api.post('/approve_reservation/', { id: r.id }),
+        });
+        if (!response) return;
+        toastApproved(response, r.phone_number);
       } catch (error) { toastRefused(error); }
       load(meta.page);
     }

@@ -1,8 +1,3 @@
-// Anything typed by a client must go through this before it is put into HTML (e.g. the `html` of a dialog).
-export function escapeHtml(value) {
-  return String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 export function normalizeText(value) {
   return (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }

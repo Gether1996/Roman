@@ -17,7 +17,7 @@ A **massage booking web application** for a massage salon called "Masáže Vlči
 | Frontend | Vue 3 (Global Build), Vue Router 4, Vue I18n 9 |
 | UI Framework | Custom CSS (modern design system), Bootstrap 5 utilities |
 | Calendar | FullCalendar 6.1.9 Core |
-| Dialogs | SweetAlert2 (for confirmations and alerts) |
+| Dialogs | Own windows: `utils/ask.js`, `ConfirmDialog.js` |
 | Static files | WhiteNoise (`CompressedManifestStaticFilesStorage`) |
 | Email | SMTP via `mail.314.sk`, port 587 (TLS) |
 | Deployment | Docker + Docker Compose, Nginx in front (port 9000 → 8000) |
@@ -57,7 +57,6 @@ static/
     vue-app.css          ← Modern design system for Vue SPA
     bootstrap.min.css    ← Bootstrap 5 utilities only
   scripts/
-    sweetalert2@11.js    ← Alert library
     fullcalendar-6.1.9/  ← Calendar library
   images/                ← Logos, photos, icons
   fontawesome/           ← Font Awesome 6 (self-hosted)
@@ -562,7 +561,7 @@ export function workerAccent(worker) {
 - Do **not** use Vue Router navigation guards — auth checks happen inside components.
 - Do **not** hardcode strings in component templates — use `t('message.key')`.
 - Do **not** use jQuery or direct DOM manipulation — use Vue reactivity.
-- Do **not** use Bootstrap JS components — use SweetAlert2 for dialogs, native Vue for everything else.
+- Do **not** use Bootstrap JS components — use `ask()` / `ConfirmDialog.js` for dialogs, native Vue for everything else.
 - Do **not** use `hash` router mode — use `createWebHistory()`.
 
 ---
@@ -702,7 +701,7 @@ Before deployment, verify:
 - ✅ Reviews can be added/deleted (superuser can delete any).
 - ✅ Language switch persists across page navigation.
 - ✅ Mobile responsive layout works on all views.
-- ✅ SweetAlert2 confirmations appear before destructive actions.
+- ✅ Confirmations (`ask()`) appear before destructive actions.
 
 ---
 

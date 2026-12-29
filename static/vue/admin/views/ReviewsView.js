@@ -1,4 +1,4 @@
-const { defineComponent, ref, reactive, watch, onMounted } = Vue;
+const { computed, defineComponent, ref, reactive, watch, onMounted } = Vue;
 
 import { api, toast, toastError, confirmDialog, fmtDateTime, plural } from '../ui.js';
 import { adminComponents } from '../components.js';
@@ -11,6 +11,7 @@ export const ReviewsView = defineComponent({
     const reviews = ref([]);
     const filters = reactive({ q: '', worker: '', visibility: '' });
     const editing = ref(null);
+    const saving = ref(false);
     let timer = null;
 
     async function load() {
@@ -34,9 +35,9 @@ export const ReviewsView = defineComponent({
     }
 
     async function remove(review) {
-      if (!(await confirmDialog({ title: 'Natrvalo vymazať hodnotenie?', text: `${review.name_surname}: „${review.message.slice(0, 80)}…“ – ak ho chcete len dočasne odstrániť z webu, použite radšej „Skryť“.`, confirm: 'Vymazať', danger: true, icon: 'warning' }))) return;
+      const question = { title: 'Natrvalo vymazať hodnotenie?', text: `${review.name_surname}: „${review.message.slice(0, 80)}…“ – ak ho chcete len dočasne odstrániť z webu, použite radšej „Skryť“.`, confirm: 'Vymazať', danger: true };
       try {
-        await api.del(`/api/admin/reviews/${review.id}/`);
+        if (!(await confirmDialog({ ...question, run: () => api.del(`/api/admin/reviews/${review.id}/`) }))) return;
         reviews.value = reviews.value.filter((r) => r.id !== review.id);
         toast('Hodnotenie bolo vymazané.');
       } catch (error) { toastError(error); }
@@ -44,9 +45,14 @@ export const ReviewsView = defineComponent({
 
     function edit(review) {
       editing.value = { ...review };
+      untouched = JSON.stringify(review);
     }
+    let untouched = '';
+    const dirty = computed(() => JSON.stringify(editing.value) !== untouched);
 
     async function saveEdit() {
+      if (saving.value) return;
+      saving.value = true;
       try {
         await api.post(`/api/admin/reviews/${editing.value.id}/`, {
           name_surname: editing.value.name_surname, message: editing.value.message, stars: editing.value.stars,
@@ -55,12 +61,13 @@ export const ReviewsView = defineComponent({
         toast('Hodnotenie bolo upravené.');
         load();
       } catch (error) { toastError(error); }
+      saving.value = false;
     }
 
     watch(filters, () => { clearTimeout(timer); timer = setTimeout(load, 250); }, { deep: true });
     onMounted(load);
 
-    return { loading, reviews, filters, editing, toggleVisible, remove, edit, saveEdit, fmtDateTime, plural };
+    return { loading, reviews, filters, editing, dirty, saving, toggleVisible, remove, edit, saveEdit, fmtDateTime, plural };
   },
   template: `
     <div>
@@ -99,7 +106,7 @@ export const ReviewsView = defineComponent({
         </article>
       </div>
 
-      <a-modal v-if="editing" title="Upraviť hodnotenie" @close="editing = null">
+      <a-modal v-if="editing" title="Upraviť hodnotenie" :dirty="dirty" @close="editing = null">
         <p class="adm-alert is-info"><i class="fa-solid fa-circle-info"></i> Upravujte len preklepy alebo nevhodné výrazy – zmysel hodnotenia by mal zostať zachovaný.</p>
         <a-field label="Meno"><input v-model="editing.name_surname" type="text" maxlength="150" /></a-field>
         <a-field label="Hviezdičky">
@@ -108,7 +115,7 @@ export const ReviewsView = defineComponent({
         <a-field label="Text"><textarea v-model="editing.message" rows="6" maxlength="1000"></textarea></a-field>
         <template #footer>
           <button class="adm-btn is-soft" @click="editing = null">Zrušiť</button>
-          <button class="adm-btn is-primary" @click="saveEdit"><i class="fa-solid fa-floppy-disk"></i> Uložiť</button>
+          <button class="adm-btn is-primary" :disabled="saving" @click="saveEdit"><i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i> Uložiť</button>
         </template>
       </a-modal>
     </div>

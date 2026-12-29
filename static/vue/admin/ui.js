@@ -2,7 +2,9 @@
 const { reactive } = Vue;
 
 import { fetchJSON, getCookie } from '../utils/api.js';
+import { ask, tell } from '../utils/ask.js';
 import { addDaysISO, pluralForm, todayISO, weekdayIndex } from '../utils/dates.js';
+import { phoneHref } from '../utils/formatters.js';
 
 export * from '../utils/dates.js';
 
@@ -108,6 +110,7 @@ export const api = {
 // --------------------------------------------------------------- toasts/dialogs
 export const ui = reactive({
   toasts: [],
+  windows: 0, // open AModal windows, messages are then shown inside them
   showEnglish: (() => {
     try { return localStorage.getItem('adm_show_en') !== '0'; } catch (e) { return true; }
   })(),
@@ -134,28 +137,33 @@ export function toastError(error, fallback) {
   toast(errorMessage(error, fallback), 'error', 6000);
 }
 
+/** The client does not know: somebody has to call, so it stays until it is closed. */
+export const tellToCall = (title, text, phone) => tell({ skin: 'panel', title, lines: [text, phone && { text: phone, href: phoneHref(phone) }] });
+
 /** After an approval: did the confirmation really reach the client? */
 export function toastApproved(response, phone) {
   if (response.client_email === 'sent') {
     toast('Rezervácia bola schválená, klientovi odišlo potvrdenie.');
   } else if (response.client_email === 'failed') {
-    toast(`Rezervácia je schválená, ale e-mail sa klientovi nepodarilo odoslať. ${phone ? `Zavolajte mu na ${phone} alebo ho` : 'V detaile rezervácie ho'} pošlite znova.`, 'error', 12000);
+    tellToCall('Rezervácia je schválená.', `E-mail sa klientovi nepodarilo odoslať. ${phone ? 'Zavolajte mu alebo ho v detaile rezervácie' : 'V detaile rezervácie ho'} pošlite znova.`, phone);
   } else if (response.client_email === 'past') {
     toast('Rezervácia je označená ako schválená. Termín už prebehol, klientovi nič neodišlo.');
+  } else if (phone) {
+    tellToCall('Rezervácia je schválená.', 'Klient nemá e-mail, zavolajte mu.', phone);
   } else {
-    toast(`Rezervácia bola schválená. Klient nemá e-mail${phone ? `, zavolajte mu na ${phone}` : ''}.`, 'success', 8000);
+    toast('Rezervácia bola schválená. Klient nemá e-mail.', 'success', 8000);
   }
 }
 
 /** The same after a cancellation or a change of the time; `client_email` is empty when nobody asked for an e-mail. */
 export function toastEmailed(done, response, phone) {
-  const call = phone ? `Zavolajte mu na ${phone}.` : 'Dajte mu vedieť inak.';
+  const call = phone ? 'Zavolajte mu.' : 'Dajte mu vedieť inak.';
   if (response.client_email === 'sent') {
     toast(`${done} Klientovi odišiel e-mail.`);
   } else if (response.client_email === 'failed') {
-    toast(`${done} E-mail sa klientovi nepodarilo odoslať. ${call}`, 'error', 12000);
+    tellToCall(done, `E-mail sa klientovi nepodarilo odoslať. ${call}`, phone);
   } else if (response.client_email === 'none') {
-    toast(`${done} Klient nemá e-mail. ${call}`, 'success', 8000);
+    tellToCall(done, `Klient nemá e-mail. ${call}`, phone);
   } else if (response.client_email === 'past') {
     toast(`${done} Termín už prebehol, klientovi nič neodišlo.`);
   } else {
@@ -169,52 +177,22 @@ export function toastRefused(error) {
   else toastError(error);
 }
 
-const swalBase = {
-  confirmButtonColor: '#0f7e7a',
-  cancelButtonText: 'Zrušiť',
-  confirmButtonText: 'Potvrdiť',
-  reverseButtons: true,
-  customClass: { popup: 'adm-swal' },
-};
-
-export async function confirmDialog({ title, text = '', html = '', confirm = 'Potvrdiť', danger = false, icon = 'question' }) {
-  const result = await window.Swal.fire({
-    ...swalBase,
-    title,
-    text: html ? undefined : text,
-    html: html || undefined,
-    icon,
-    showCancelButton: true,
-    confirmButtonText: confirm,
-    confirmButtonColor: danger ? '#b83b5e' : '#0f7e7a',
-    focusCancel: danger,
-  });
-  return result.isConfirmed;
+/** Asks -> true, or null / false when it was closed. With `run` it is sent from the open window: after a failure the window stays and says why,
+ *  -> the answer of the server. What was refused for good (e.g. somebody was faster) is thrown. */
+export async function confirmDialog({ title, text = '', lines = [text], confirm = 'Potvrdiť', danger = false, run = null }) {
+  const result = await ask({ skin: 'panel', title, lines, confirm, cancel: 'Zrušiť', tone: danger ? 'danger' : 'main', run, explain: errorMessage });
+  return result && (result.response || true);
 }
 
-/** With `save` (returns a promise) the window stays open with the text until it is saved. `maxLength` 0 = the server tells what is too long,
+/** Asks for a text -> the text, or null when it was closed. `save(text)` is `run` from confirmDialog(). `maxLength` 0 = the server tells what is too long,
  *  the browser would silently cut a pasted text. */
-export async function promptDialog({ title, text = '', label = '', value = '', placeholder = '', confirm = 'Uložiť', cancel = swalBase.cancelButtonText, required = false, textarea = false, maxLength = 200, save = null }) {
-  const result = await window.Swal.fire({
-    ...swalBase,
-    title,
-    text,
-    input: textarea ? 'textarea' : 'text',
-    inputLabel: label,
-    inputValue: value,
-    inputPlaceholder: placeholder,
-    inputAttributes: maxLength ? { maxlength: String(maxLength) } : {},
-    showCancelButton: true,
-    confirmButtonText: confirm,
-    cancelButtonText: cancel,
-    inputValidator: (v) => (required && !String(v || '').trim() ? 'Toto pole je povinné.' : null),
-    ...(save ? {
-      showLoaderOnConfirm: true,
-      preConfirm: (v) => save(v ?? '').then(() => v ?? '')
-        .catch((error) => window.Swal.showValidationMessage(errorMessage(error, 'Uloženie zlyhalo. Skontrolujte pripojenie a skúste to znova.'))),
-    } : {}),
+export async function promptDialog({ title, text = '', label = '', value = '', confirm = 'Uložiť', cancel = 'Zrušiť', required = false, textarea = false, maxLength = 200, danger = false, save = null }) {
+  const result = await ask({
+    skin: 'panel', title, lines: [text], confirm, cancel, tone: danger ? 'danger' : 'main', run: save,
+    field: { label, value, maxLength, multiline: textarea, required: required && 'Toto pole je povinné.' },
+    explain: (error) => errorMessage(error, 'Uloženie zlyhalo. Skontrolujte pripojenie a skúste to znova.'),
   });
-  return result.isConfirmed ? (result.value ?? '') : null;
+  return result && result.value;
 }
 
 // ------------------------------------------------------------------- misc utils

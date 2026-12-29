@@ -48,7 +48,6 @@ export const TechniquesView = defineComponent({
         text: `„${item.title?.sk || item.id}“ zmizne z webu aj zo zoznamu techník pri terapeutoch.`,
         confirm: 'Odstrániť',
         danger: true,
-        icon: 'warning',
       });
       if (!ok) return;
       draft.techniques.splice(index, 1);

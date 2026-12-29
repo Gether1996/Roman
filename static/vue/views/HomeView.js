@@ -2,6 +2,7 @@ const { defineComponent, ref, computed, onMounted } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
+import { ask, tell } from '../utils/ask.js';
 import { isoOf, plainDate } from '../utils/dates.js';
 import { store, tr, section, hasHomeSection, canBook, phonesOf } from '../store.js';
 import { phoneHref } from '../utils/formatters.js';
@@ -102,7 +103,7 @@ export const HomeView = defineComponent({
         });
         reviewModalOpen.value = false;
         await loadHomepage();
-        await window.Swal.fire({ icon: 'success', title: t('home.reviewSuccess'), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a' });
+        store.notify(t('home.reviewSuccess'));
       } catch (error) {
         form.error = localizedBackendMessage(error.data, store.language, t('auth.failed'));
       } finally {
@@ -111,17 +112,14 @@ export const HomeView = defineComponent({
     }
 
     async function deleteReview(id) {
-      const result = await window.Swal.fire({
-        title: t('home.deleteReview'), icon: 'warning', showCancelButton: true,
-        confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), confirmButtonColor: '#b83b5e',
-      });
-      if (!result.isConfirmed) return;
       try {
-        await fetchJSON(`/delete_review/${id}/`, { method: 'DELETE' });
-      } catch (error) {
-        await window.Swal.fire({
-          icon: 'error', title: localizedBackendMessage(error.data, store.language, t('auth.failed')), confirmButtonText: t('common.close'), confirmButtonColor: '#0f7e7a',
+        const done = await ask({
+          title: t('home.deleteReview'), confirm: t('common.delete'), cancel: t('common.cancel'), tone: 'danger',
+          run: () => fetchJSON(`/delete_review/${id}/`, { method: 'DELETE' }),
         });
+        if (!done) return;
+      } catch (error) {
+        tell({ title: localizedBackendMessage(error.data, store.language, t('auth.failed')) });
       }
       await loadHomepage();
     }

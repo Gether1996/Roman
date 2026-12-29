@@ -1,4 +1,4 @@
-const { defineComponent, ref, reactive, watch, onMounted } = Vue;
+const { computed, defineComponent, ref, reactive, watch, onMounted } = Vue;
 
 import { api, toast, toastError, confirmDialog, fmtDate, fmtDateTime, plural } from '../ui.js';
 import { adminComponents } from '../components.js';
@@ -14,6 +14,7 @@ export const ClientsView = defineComponent({
     const clients = ref([]);
     const users = ref([]);
     const editing = ref(null);
+    const saving = ref(false);
     let timer = null;
 
     async function load() {
@@ -29,23 +30,32 @@ export const ClientsView = defineComponent({
     }
 
     function openNew() {
-      editing.value = { id: null, name_surname: '', email: '', phone_number: '' };
+      edit({ id: null, name_surname: '', email: '', phone_number: '' });
     }
+    let untouched = '';
+    function edit(c) {
+      editing.value = { ...c };
+      untouched = JSON.stringify(editing.value);
+    }
+    const dirty = computed(() => JSON.stringify(editing.value) !== untouched);
 
     async function save() {
       const c = editing.value;
+      if (saving.value) return;
+      saving.value = true;
       try {
         await api.post(c.id ? `/api/admin/clients/${c.id}/` : '/api/admin/clients/save/', c);
         editing.value = null;
         toast('Klient bol uložený.');
         load();
       } catch (error) { toastError(error); }
+      saving.value = false;
     }
 
     async function removeClient(c) {
-      if (!(await confirmDialog({ title: 'Odstrániť klienta zo zoznamu?', text: `${c.name_surname} sa už nebude ponúkať pri vytváraní rezervácie. Jeho rezervácie zostanú zachované.`, confirm: 'Odstrániť', danger: true }))) return;
+      const question = { title: 'Odstrániť klienta zo zoznamu?', text: `${c.name_surname} sa už nebude ponúkať pri vytváraní rezervácie. Jeho rezervácie zostanú zachované.`, confirm: 'Odstrániť', danger: true };
       try {
-        await api.del(`/api/admin/clients/${c.id}/`);
+        if (!(await confirmDialog({ ...question, run: () => api.del(`/api/admin/clients/${c.id}/`) }))) return;
         toast('Klient bol odstránený zo zoznamu.');
         load();
       } catch (error) { toastError(error); }
@@ -60,9 +70,9 @@ export const ClientsView = defineComponent({
     }
 
     async function removeUser(u) {
-      if (!(await confirmDialog({ title: 'Zrušiť účet používateľa?', text: `Účet ${u.email} bude natrvalo zrušený (napr. na žiadosť klienta podľa GDPR). Jeho rezervácie zostanú zachované.`, confirm: 'Zrušiť účet', danger: true, icon: 'warning' }))) return;
+      const question = { title: 'Zrušiť účet používateľa?', text: `Účet ${u.email} bude natrvalo zrušený (napr. na žiadosť klienta podľa GDPR). Jeho rezervácie zostanú zachované.`, confirm: 'Zrušiť účet', danger: true };
       try {
-        await api.del(`/api/admin/users/${u.id}/`);
+        if (!(await confirmDialog({ ...question, run: () => api.del(`/api/admin/users/${u.id}/`) }))) return;
         toast('Účet bol zrušený.');
         load();
       } catch (error) { toastError(error); }
@@ -79,7 +89,7 @@ export const ClientsView = defineComponent({
     watch(q, () => { clearTimeout(timer); timer = setTimeout(load, 250); });
     onMounted(load);
 
-    return { tab, q, loading, clients, users, editing, openNew, save, removeClient, toggleUser, removeUser, showReservations, fmtDate, fmtDateTime, plural };
+    return { tab, q, loading, clients, users, editing, edit, dirty, saving, openNew, save, removeClient, toggleUser, removeUser, showReservations, fmtDate, fmtDateTime, plural };
   },
   template: `
     <div>
@@ -112,7 +122,7 @@ export const ClientsView = defineComponent({
               <td>{{ c.count }}</td>
               <td>{{ c.last_visit ? fmtDate(c.last_visit) : '–' }}</td>
               <td class="adm-td-actions">
-                <button class="adm-icon-btn" title="Upraviť" @click="editing = { ...c }"><i class="fa-solid fa-pen"></i></button>
+                <button class="adm-icon-btn" title="Upraviť" @click="edit(c)"><i class="fa-solid fa-pen"></i></button>
                 <button class="adm-icon-btn is-danger" title="Odstrániť zo zoznamu" @click="removeClient(c)"><i class="fa-solid fa-trash"></i></button>
               </td>
             </tr>
@@ -139,13 +149,13 @@ export const ClientsView = defineComponent({
         </table>
       </div>
 
-      <a-modal v-if="editing" :title="editing.id ? 'Upraviť klienta' : 'Nový klient'" @close="editing = null">
+      <a-modal v-if="editing" :title="editing.id ? 'Upraviť klienta' : 'Nový klient'" :dirty="dirty" @close="editing = null">
         <a-field label="Meno a priezvisko" required><input v-model="editing.name_surname" type="text" maxlength="150" /></a-field>
         <a-field label="E-mail"><input v-model.trim="editing.email" type="email" maxlength="254" /></a-field>
         <a-field label="Telefón"><input v-model.trim="editing.phone_number" type="tel" maxlength="20" /></a-field>
         <template #footer>
           <button class="adm-btn is-soft" @click="editing = null">Zrušiť</button>
-          <button class="adm-btn is-primary" @click="save"><i class="fa-solid fa-floppy-disk"></i> Uložiť</button>
+          <button class="adm-btn is-primary" :disabled="saving" @click="save"><i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i> Uložiť</button>
         </template>
       </a-modal>
     </div>

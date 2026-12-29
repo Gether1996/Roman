@@ -1,7 +1,8 @@
 // Loading / editing / saving of the editable website content (sections).
 const { reactive, ref, computed, watch, onBeforeUnmount } = Vue;
 
-import { api, clone, toast, toastError, confirmDialog, fmtDateTime } from './ui.js';
+import { api, clone, toast, toastError, confirmDialog, errorMessage, fmtDateTime } from './ui.js';
+import { ask, tell } from '../utils/ask.js';
 import { store } from '../store.js';
 
 export const contentState = reactive({
@@ -92,28 +93,28 @@ export function useSections(sections) {
   }
 
   async function discard() {
-    if (dirty.value && !(await confirmDialog({ title: 'Zahodiť neuložené zmeny?', confirm: 'Zahodiť', danger: true, icon: 'warning' }))) {
+    if (dirty.value && !(await confirmDialog({ title: 'Zahodiť neuložené zmeny?', confirm: 'Zahodiť', danger: true }))) {
       return;
     }
     take();
   }
 
   async function resetToDefaults() {
-    const ok = await confirmDialog({
+    const question = {
       title: 'Obnoviť pôvodný obsah?',
       text: 'Obsah tejto časti sa vráti na pôvodné (výrobné) nastavenie. Aktuálna verzia sa uloží do histórie, takže ju môžete neskôr obnoviť.',
       confirm: 'Obnoviť pôvodné',
       danger: true,
-      icon: 'warning',
-    });
-    if (!ok) return;
+      run: async () => {
+        for (const section of sections) {
+          const response = await api.post(`/api/admin/content/${section}/reset/`);
+          publishToSite(section, response.data);
+        }
+        take();
+      },
+    };
     try {
-      for (const section of sections) {
-        const response = await api.post(`/api/admin/content/${section}/reset/`);
-        publishToSite(section, response.data);
-      }
-      take();
-      toast('Obsah bol obnovený na pôvodný.');
+      if (await confirmDialog(question)) toast('Obsah bol obnovený na pôvodný.');
     } catch (error) {
       toastError(error);
     }
@@ -125,39 +126,21 @@ export function useSections(sections) {
       const items = lists.flatMap((list, i) => (list.revisions || []).map((r) => ({ ...r, section: sections[i] })))
         .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
       if (!items.length) {
-        await window.Swal.fire({ title: 'História verzií', text: 'Zatiaľ nie sú uložené žiadne staršie verzie.', confirmButtonColor: '#0f7e7a', confirmButtonText: 'Zavrieť' });
+        tell({ skin: 'panel', title: 'História verzií', lines: ['Zatiaľ nie sú uložené žiadne staršie verzie.'] });
         return;
       }
-      const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      let chosen = null;
-      const result = await window.Swal.fire({
+      const result = await ask({
+        skin: 'panel',
         title: 'Obnoviť staršiu verziu',
-        html: `<p class="adm-swal-text">Vyberte verziu, ktorá platila pred danou zmenou:</p><div class="adm-swal-list">${items.map((r) => `
-          <button type="button" class="adm-swal-option" data-id="${r.id}">
-            <i class="fa-solid fa-clock-rotate-left"></i>
-            <span><b>${esc(fmtDateTime(r.created_at))}</b>${r.created_by || sections.length > 1 ? `<small>${esc(r.created_by)}${sections.length > 1 ? ' · ' + esc(r.section) : ''}</small>` : ''}</span>
-          </button>`).join('')}</div>`,
-        showCancelButton: true,
-        confirmButtonText: 'Obnoviť',
-        cancelButtonText: 'Zrušiť',
-        confirmButtonColor: '#0f7e7a',
-        reverseButtons: true,
-        customClass: { popup: 'adm-swal' },
-        didOpen: (popup) => {
-          const confirmBtn = window.Swal.getConfirmButton();
-          confirmBtn.disabled = true;
-          popup.querySelectorAll('.adm-swal-option').forEach((btn) => btn.addEventListener('click', () => {
-            popup.querySelectorAll('.adm-swal-option').forEach((b) => b.classList.remove('is-selected'));
-            btn.classList.add('is-selected');
-            chosen = btn.dataset.id;
-            confirmBtn.disabled = false;
-          }));
-        },
-        preConfirm: () => chosen,
+        lines: ['Vyberte verziu, ktorá platila pred danou zmenou:'],
+        options: items.map((r) => ({ value: r.id, label: fmtDateTime(r.created_at), hint: [r.created_by, sections.length > 1 && r.section].filter(Boolean).join(' · ') })),
+        confirm: 'Obnoviť',
+        cancel: 'Zrušiť',
+        run: (id) => api.post(`/api/admin/revisions/${id}/restore/`),
+        explain: errorMessage,
       });
-      if (!result.isConfirmed || !result.value) return;
-      const response = await api.post(`/api/admin/revisions/${result.value}/restore/`);
-      publishToSite(response.section, response.data);
+      if (!result) return;
+      publishToSite(result.response.section, result.response.data);
       take();
       toast('Staršia verzia bola obnovená.');
     } catch (error) {

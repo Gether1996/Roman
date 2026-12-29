@@ -249,7 +249,7 @@ export const TimeOff = defineComponent({
       </data-list>
 
       <confirm-dialog :open="!!removal.ids.length" :title="tt('timeOff.deleteTitle', { days: count(removal.ids.length) })" :confirm-label="tt('common.delete')" :cancel-label="tt('common.cancel')"
-        :busy="removal.busy" :busy-label="tt('common.loading')" :close-label="tt('common.close')" :error="removal.error" :skin="skin" fallback=".list-bar button" @confirm="remove" @close="removal.ids = []">
+        :busy="removal.busy" :error="removal.error" :skin="skin" fallback=".list-bar button" @confirm="remove" @close="removal.ids = []">
         <ul class="time-off-lines"><li v-for="line in removed.shown" :key="line">{{ line }}</li></ul>
         <template v-if="removed.hidden.length">
           <p class="time-off-hidden">{{ tt('timeOff.hiddenToo') }}</p>
@@ -259,7 +259,7 @@ export const TimeOff = defineComponent({
       </confirm-dialog>
 
       <confirm-dialog :open="form.open" :title="tt('timeOff.add')" :confirm-label="form.reservations.length ? tt('timeOff.addAnyway') : tt('timeOff.add')" :cancel-label="tt('common.cancel')" tone="main"
-        :busy="form.busy" :busy-label="tt('common.loading')" :close-label="tt('common.close')" :error="form.error" :skin="skin" @confirm="add" @close="form.open = false">
+        :busy="form.busy" :error="form.error" :skin="skin" @confirm="add" @close="form.open = false">
         <div class="time-off-form">
           <fieldset>
             <legend>{{ tt('admin.worker') }}</legend>

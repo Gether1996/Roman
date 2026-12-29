@@ -4,7 +4,6 @@ import { api, ui, toastApproved, toastEmailed, toastError, toastRefused, confirm
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
 import { LoadFailed } from '../../components/LoadFailed.js';
-import { escapeHtml } from '../../utils/formatters.js';
 
 const DashStats = defineComponent({
   name: 'DashStats',
@@ -71,18 +70,25 @@ export const DashboardView = defineComponent({
     }
 
     async function approve(r) {
-      if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}${r.email ? '<br><small>Klientovi príde potvrdzovací e-mail.</small>' : ''}`, confirm: 'Schváliť' }))) return;
       try {
-        toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
+        const response = await confirmDialog({
+          title: 'Schváliť rezerváciu?', confirm: 'Schváliť',
+          lines: [{ text: r.name_surname, strong: true }, `${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`, r.email && 'Klientovi príde potvrdzovací e-mail.'],
+          run: () => api.post('/approve_reservation/', { id: r.id }),
+        });
+        if (!response) return;
+        toastApproved(response, r.phone_number);
       } catch (error) { toastRefused(error); }
       load(); // also after a refusal: somebody else was faster
     }
 
     async function reject(r) {
-      const note = await promptDialog({ title: 'Zrušiť rezerváciu?', text: `${r.name_surname}, ${relativeDay(r.date)} ${r.time_from}–${r.time_to}`, label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)', confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254 });
-      if (note === null) return;
+      let response;
+      const question = { title: 'Zrušiť rezerváciu?', text: `${r.name_surname}, ${relativeDay(r.date)} ${r.time_from}–${r.time_to}`, label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)', confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254, danger: true,
+        save: async (note) => { response = await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }); return response; } };
       try {
-        toastEmailed('Rezervácia bola zrušená.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
+        if (await promptDialog(question) === null) return;
+        toastEmailed('Rezervácia bola zrušená.', response, r.phone_number);
       } catch (error) { toastError(error); }
       load();
     }

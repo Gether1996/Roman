@@ -129,6 +129,13 @@ class PageAssetsTests(BaseTest):
         self.assertEqual([url for url in files if not url.startswith('/static/')], ['/api/bootstrap/'])  # only our data, asked for ahead
         self.assertNotIn('fullcalendar', html)
 
+    def test_every_window_is_our_own(self):
+        """Questions and results go through ask() / ConfirmDialog.js: no foreign library, no window of the browser, no text put in as HTML."""
+        root = Path(settings.BASE_DIR)
+        for source in [*(root / 'static/vue').rglob('*.js'), *(root / 'viewer/templates').glob('*.html')]:
+            found = re.findall(r'(?i)swal|sweetalert|jquery|bootstrap\.bundle|v-html=|(?<![\w.$])(?:window\.)?(?:alert|confirm|prompt)\(["\'`]', source.read_text(encoding='utf-8'))
+            self.assertEqual(found, [], source.name)
+
 
 class BookingTests(BaseTest):
     def test_public_booking_requires_consent(self):
@@ -1851,7 +1858,9 @@ class OutageTests(BaseTest):
                                        datetime_from=midnight + timedelta(days=days), datetime_to=midnight + timedelta(days=days, hours=1))
         make('dnes ráno', 0), make('včera', -1), make('čakala', -2, 'Čaká sa schválenie'), make('zrušená', -1, 'Zrušená zákazníkom')
         make('pred 60 dňami', -60), make('staršia', -61), make('zajtra', 1)
+        Reservation.objects.update(massage_name='60 min masáž', special_request='Slabší tlak', personal_note='Začať krkom')
         data = self.staff.get('/api/admin-calendar/').json()
+        self.assertLessEqual({'massage_name': '60 min masáž', 'special_request': 'Slabší tlak', 'personal_note': 'Začať krkom'}.items(), data['events'][0]['extendedProps'].items())
         self.assertEqual({e['title'] for e in data['events']}, {'dnes ráno', 'včera', 'čakala', 'pred 60 dňami', 'zajtra'})
         self.assertEqual(data['first_day'], (midnight - timedelta(days=60)).strftime('%Y-%m-%d'))
         with self.assertNumQueries(3):  # session, user, reservations

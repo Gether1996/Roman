@@ -278,6 +278,9 @@ def admin_calendar_data(request):
                 'phone': reservation.phone_number,
                 'email': reservation.email,
                 'active': "True" if reservation.active else "False",
+                'massage_name': reservation.massage_name,
+                'special_request': reservation.special_request or '',
+                'personal_note': reservation.personal_note or '',
             }
         })
 

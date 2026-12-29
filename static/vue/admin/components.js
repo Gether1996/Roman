@@ -1,9 +1,10 @@
 // Reusable form components for the admin panel.
-const { defineComponent, ref, computed } = Vue;
+const { defineComponent, ref, computed, onMounted, onBeforeUnmount, useId } = Vue;
 
-import { api, ui, toast, toastError } from './ui.js';
+import { api, ui, confirmDialog, toast, toastError } from './ui.js';
 import { contentState } from './useContent.js';
 import { controlComponents, DateInput, TimeInput, MonthDayInput } from './controls.js';
+import { useDialog } from '../utils/dialog.js';
 
 export { DateInput, TimeInput, MonthDayInput };
 
@@ -212,21 +213,59 @@ export const SaveBar = defineComponent({
   `,
 });
 
-/** Simple modal dialog. */
+/** Short messages from toast(). On the page under its bar at the top, in an open window (`inside`) above its buttons as a part of it,
+ *  so they never cover a button of a window or a bar at the bottom. */
+export const AToasts = defineComponent({
+  name: 'AToasts',
+  props: { inside: Boolean },
+  setup: (props) => ({ shown: computed(() => (props.inside === ui.windows > 0 ? ui.toasts : [])) }),
+  template: `
+    <div class="adm-toasts" :class="{ 'is-inside': inside }" role="status">
+      <div v-for="t in shown" :key="t.id" class="adm-toast" :class="'is-' + t.type">
+        <i class="fa-solid" :class="t.type === 'error' ? 'fa-circle-exclamation' : t.type === 'info' ? 'fa-circle-info' : 'fa-circle-check'" aria-hidden="true"></i>
+        <span>{{ t.message }}</span>
+      </div>
+    </div>
+  `,
+});
+
+/** Window with a form or a detail. `dirty`: closing with Esc, the cross or a tap around asks first. */
 export const AModal = defineComponent({
   name: 'AModal',
-  props: { title: String, wide: Boolean },
+  components: { AToasts },
+  props: { title: String, wide: Boolean, dirty: Boolean },
   emits: ['close'],
+  setup(props, { emit }) {
+    const id = useId();
+    const card = ref(null);
+    let asking = false;
+
+    async function close() {
+      if (asking) return;
+      asking = true;
+      const leave = !props.dirty || await confirmDialog({ title: 'Zahodiť neuložené zmeny?', confirm: 'Zahodiť', danger: true });
+      asking = false;
+      if (leave) emit('close');
+    }
+
+    useDialog({ card, close, focusInside: () => card.value?.querySelector('h3')?.focus() });
+    onMounted(() => { ui.windows += 1; });
+    onBeforeUnmount(() => { ui.windows -= 1; });
+    return { id, card, close };
+  },
   template: `
     <teleport to="body">
-      <div class="adm-modal-backdrop" @mousedown.self="$emit('close')">
-        <div class="adm-modal" :class="{ 'is-wide': wide }" role="dialog" aria-modal="true">
+      <div class="adm-modal-backdrop" @mousedown.self="close">
+        <div ref="card" class="adm-modal" :class="{ 'is-wide': wide }" role="dialog" aria-modal="true" :aria-labelledby="id" tabindex="-1">
           <header class="adm-modal-head">
-            <h3>{{ title }}</h3>
-            <button type="button" class="adm-icon-btn" @click="$emit('close')" aria-label="Zavrieť"><i class="fa-solid fa-xmark"></i></button>
+            <h3 :id="id" tabindex="-1">{{ title }}</h3>
+            <button type="button" class="adm-icon-btn" @click="close" aria-label="Zavrieť"><i class="fa-solid fa-xmark"></i></button>
           </header>
           <div class="adm-modal-body"><slot /></div>
-          <footer v-if="$slots.footer" class="adm-modal-foot"><slot name="footer" /></footer>
+          <div class="adm-modal-end">
+            <a-toasts inside />
+            <footer v-if="$slots.footer" class="adm-modal-foot"><slot name="footer" /></footer>
+          </div>
         </div>
       </div>
     </teleport>
