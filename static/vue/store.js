@@ -2,6 +2,7 @@ const { reactive } = Vue;
 
 import { fetchJSON } from './utils/api.js';
 import { dropForeignChoice } from './utils/bookingChoice.js';
+import { normalizeText } from './utils/formatters.js';
 
 let noticeTimer = null;
 
@@ -83,4 +84,14 @@ export function hasHomeSection(id) {
   }
   if (id === 'gallery' || id === 'vouchers') return visible(id) && store.homeMedia[id];
   return visible(id);
+}
+
+/** The therapist accepts online bookings (the admin can always create one). */
+export const canBook = (therapist) => therapist.booking_enabled !== false || store.isSuperuser;
+
+/** Phones of the salon; with a therapist's key only that person's, when there are any. */
+export function phonesOf(key = '') {
+  const phones = (section('contact').phones || []).filter((phone) => phone.number);
+  const own = phones.filter((phone) => normalizeText(phone.label).includes(normalizeText(key)));
+  return own.length ? own : phones;
 }

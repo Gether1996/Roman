@@ -2,12 +2,12 @@ const { defineComponent, ref, reactive, computed, onMounted, onBeforeUnmount, wa
 const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { normalizeText } from '../utils/formatters.js';
+import { normalizeText, phoneHref } from '../utils/formatters.js';
 import {
   addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
 } from '../utils/booking.js';
 import { forgetChoice, recallChoice, rememberChoice } from '../utils/bookingChoice.js';
-import { store, tr, section } from '../store.js';
+import { store, tr, section, canBook, phonesOf } from '../store.js';
 
 // Booking in 3 steps, one on the screen at a time: massage -> day and time -> contact details.
 // Services, prices, therapists and pass info come from the admin panel (/sprava/sluzby).
@@ -21,7 +21,6 @@ const MIN_PHONE_DIGITS = 9;
 
 const isBookingPath = (path) => path.replace(/\/$/, '') === '/reservation';
 const stepLocation = (step) => ({ path: PATH, query: step === 1 ? {} : { krok: String(step) } });
-const phoneHref = (number) => `tel:${String(number).replace(/[^+\d]/g, '')}`;
 
 /** What the client is booking – side card, top of step 3 and the final screen. */
 const BookingSummary = defineComponent({
@@ -81,7 +80,6 @@ export const ReservationView = defineComponent({
     const booking = computed(() => section('booking'));
     const contact = computed(() => section('contact'));
     const therapists = computed(() => section('therapists', []).filter((item) => item.visible !== false || store.isSuperuser));
-    const canBook = (therapist) => therapist.booking_enabled !== false || store.isSuperuser;
     const bookableTherapists = computed(() => therapists.value.filter(canBook));
     const currentTherapist = computed(() => section('therapists', []).find((item) => item.key === worker.value) || null);
     const servicesOf = (key) => section('services', []).filter((service) => service.active !== false && (service.workers || []).includes(key));
@@ -89,12 +87,6 @@ export const ReservationView = defineComponent({
     const selectedService = computed(() => services.value.find((service) => service.id === selectedServiceId.value) || null);
     const duration = computed(() => Number(selectedService.value?.duration || 0));
     const withMinutes = (key) => t(key).replace('[min]', duration.value);
-
-    function phonesOf(key) {
-      const phones = (contact.value.phones || []).filter((phone) => phone.number);
-      const own = phones.filter((phone) => normalizeText(phone.label).includes(normalizeText(key)));
-      return own.length ? own : phones;
-    }
 
     // --- Steps (?krok=2) --------------------------------------------------
     const step = ref(1);

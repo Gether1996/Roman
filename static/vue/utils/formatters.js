@@ -29,3 +29,5 @@ export function formatServiceName(name, locale) {
     .replace(/mas\u00e1\u017e/gi, 'massage')
     .replace(/syst\u00e9m/gi, 'system');
 }
+
+export const phoneHref = (number) => `tel:${String(number).replace(/[^+\d]/g, '')}`;

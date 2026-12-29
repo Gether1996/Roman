@@ -2,9 +2,11 @@ const { defineComponent, ref, computed, onMounted } = Vue;
 const { useI18n } = VueI18n;
 
 import { fetchJSON } from '../utils/api.js';
-import { store, tr, section, hasHomeSection } from '../store.js';
+import { store, tr, section, hasHomeSection, canBook, phonesOf } from '../store.js';
+import { phoneHref } from '../utils/formatters.js';
+import { rememberChoice } from '../utils/bookingChoice.js';
 import { setHomeLoading, scrollToHomeSection } from '../utils/homeScroll.js';
-import { RichText, parseRichText } from '../components/RichText.js';
+import { RichText } from '../components/RichText.js';
 
 // All texts, prices, therapists and techniques come from the admin panel
 // (/sprava/) – see Roman/backend_funcs/content_defaults.py for the defaults.
@@ -135,6 +137,13 @@ export const HomeView = defineComponent({
       return !!target && (!target.startsWith('#') || hasHomeSection(target.slice(1)));
     }
 
+    const bookLabel = computed(() => tr(hero.value.cta_primary) || t('home.ctaPrimary'));
+
+    /** The booking opens with this therapist, an older unfinished choice is dropped. */
+    function startWith(worker) {
+      rememberChoice({ role: store.role, worker, service: '', date: '', slot: '' });
+    }
+
     onMounted(() => {
       setHomeLoading(loadHomepage());
       // Links from outside, e.g. masazevlcince.sk/#pricing
@@ -145,7 +154,8 @@ export const HomeView = defineComponent({
     return {
       store, t, locale, tr, S, loading, homepage, hero, general, contact, promo, therapists, techniqueList, techniqueMap, priceGroups,
       reviewWorkers, workerColor, selectedTechnique, selectedPhoto, activeTechnique, reviewModalOpen, reviewForm,
-      openReviewModal, submitReview, deleteReview, scrollToHomeSection, hasHomeSection, leadsSomewhere, followTarget, isInternal, parseRichText,
+      openReviewModal, submitReview, deleteReview, scrollToHomeSection, hasHomeSection, leadsSomewhere, followTarget, isInternal,
+      bookLabel, startWith, canBook, phonesOf, phoneHref,
     };
   },
   template: `
@@ -160,7 +170,7 @@ export const HomeView = defineComponent({
           <h1 class="page-hero-title">{{ tr(hero.title) || 'Masáže Vlčince' }}</h1>
           <p v-if="tr(hero.subtitle)" class="page-hero-sub">{{ tr(hero.subtitle) }}</p>
           <div class="hero-actions hero-actions-centered">
-            <router-link class="btn btn-primary-strong" to="/reservation/">{{ tr(hero.cta_primary) || t('home.ctaPrimary') }}</router-link>
+            <router-link class="btn btn-primary-strong" to="/reservation/">{{ bookLabel }}</router-link>
             <a v-if="tr(hero.cta_secondary) && hasHomeSection('services')" class="btn btn-secondary-soft" href="#services" @click.prevent="scrollToHomeSection('services')">{{ tr(hero.cta_secondary) }}</a>
           </div>
         </div>
@@ -185,16 +195,19 @@ export const HomeView = defineComponent({
           <article v-for="therapist in therapists" :key="therapist.key" class="therapist-card-modern glass-panel" v-reveal>
             <div class="therapist-visual">
               <img :src="therapist.photo" :alt="therapist.name" loading="lazy" />
-              <div class="therapist-overlay">
-                <h3>{{ therapist.name }}</h3>
-              </div>
+              <h2>{{ therapist.name }}</h2>
             </div>
-            <p v-if="tr(therapist.bio)" class="therapist-bio">{{ tr(therapist.bio) }}</p>
-            <div class="tech-chip-list">
-              <button v-for="technique in therapist.techniqueItems" :key="technique.id" class="tech-chip" @click="selectedTechnique = technique.id">
-                <i class="fa-solid" :class="technique.icon"></i>
-                <span>{{ tr(technique.title) }}</span>
-              </button>
+            <div class="therapist-body">
+              <router-link v-if="canBook(therapist)" class="btn btn-primary-strong" to="/reservation/"
+                           :aria-label="bookLabel + ' – ' + therapist.name" @click="startWith(therapist.key)">{{ bookLabel }}</router-link>
+              <div v-else class="therapist-off">
+                <span>{{ t('reservation.workerOff') }}</span>
+                <a v-for="phone in phonesOf(therapist.key)" :key="phone.number" class="btn btn-secondary-soft" :href="phoneHref(phone.number)"><i class="fa-solid fa-phone"></i> {{ phone.number }}</a>
+              </div>
+              <p v-if="tr(therapist.bio)" class="therapist-bio">{{ tr(therapist.bio) }}</p>
+              <div v-if="therapist.techniqueItems.length" class="tech-chip-list">
+                <button v-for="technique in therapist.techniqueItems" :key="technique.id" type="button" class="tech-chip" @click="selectedTechnique = technique.id">{{ tr(technique.title) }}</button>
+              </div>
             </div>
           </article>
         </div>
@@ -206,11 +219,11 @@ export const HomeView = defineComponent({
           <h2>{{ tr(S('techniques').title) }}</h2>
           <p v-if="tr(S('techniques').text)">{{ tr(S('techniques').text) }}</p>
         </div>
-        <div class="techniques-grid">
-          <button v-for="technique in techniqueList" :key="technique.id" class="technique-card-modern" v-reveal @click="selectedTechnique = technique.id">
-            <i class="fa-solid" :class="technique.icon"></i>
-            <strong>{{ tr(technique.title) }}</strong>
-            <span>{{ tr(technique.short) }}</span>
+        <div class="tile-grid tile-grid-cards" v-reveal>
+          <button v-for="technique in techniqueList" :key="technique.id" type="button" class="tile" @click="selectedTechnique = technique.id">
+            <i class="tile-icon fa-solid" :class="technique.icon"></i>
+            <span class="tile-text"><strong>{{ tr(technique.title) }}</strong><small v-if="tr(technique.short)">{{ tr(technique.short) }}</small></span>
+            <i class="tile-arrow fa-solid fa-chevron-right" aria-hidden="true"></i>
           </button>
         </div>
       </section>
@@ -231,6 +244,7 @@ export const HomeView = defineComponent({
               </span>
               <strong>{{ service.price }}</strong>
             </div>
+            <router-link class="btn btn-primary-strong" to="/reservation/">{{ bookLabel }}</router-link>
           </div>
           <div v-for="pass in priceGroups.passes" :key="pass.id" class="glass-panel pricing-card" v-reveal>
             <h3><i class="fa-solid" :class="pass.icon || 'fa-ticket'"></i> {{ tr(pass.title) }}</h3>
@@ -245,7 +259,7 @@ export const HomeView = defineComponent({
         <p v-if="tr(S('pricing').note)" class="pricing-footnote">{{ tr(S('pricing').note) }}</p>
       </section>
 
-      <section v-if="S('gallery').visible !== false && homepage.photos.length" class="section-block alt-surface" id="gallery">
+      <section v-if="S('gallery').visible !== false && homepage.photos.length" class="section-block home-band" id="gallery">
         <div class="container-shell">
           <div class="section-header" v-reveal>
             <h2>{{ tr(S('gallery').title) }}</h2>
@@ -275,12 +289,12 @@ export const HomeView = defineComponent({
         </div>
       </section>
 
-      <section v-if="S('reviews').visible !== false" class="section-block alt-surface" id="reviews">
+      <section v-if="S('reviews').visible !== false" class="section-block home-band" id="reviews">
         <div class="container-shell">
           <div class="section-header" v-reveal>
             <div class="section-header-inline">
               <h2>{{ tr(S('reviews').title) }}</h2>
-              <button v-if="S('reviews').allow_new !== false" class="btn btn-primary-strong review-add-inline" @click="openReviewModal()">{{ t('home.addReview') }}</button>
+              <button v-if="S('reviews').allow_new !== false" class="btn btn-secondary-soft" @click="openReviewModal()">{{ t('home.addReview') }}</button>
             </div>
             <p v-if="tr(S('reviews').text)">{{ tr(S('reviews').text) }}</p>
           </div>
@@ -291,14 +305,14 @@ export const HomeView = defineComponent({
               <div class="review-topline">
                 <div>
                   <h3>{{ review.name_surname }}</h3>
-                  <p>{{ review.created_at }}</p>
+                  <p>{{ review.created_at.split(' ')[0] }}</p>
                 </div>
                 <span class="review-worker">{{ review.worker }}</span>
               </div>
               <div class="review-stars">
                 <i v-for="star in 5" :key="star" class="fa-star" :class="star <= review.stars ? 'fa-solid' : 'fa-regular'"></i>
               </div>
-              <p class="review-text">"{{ review.message }}"</p>
+              <p class="review-text">{{ locale === 'en' ? '“' : '„' }}{{ review.message }}{{ locale === 'en' ? '”' : '“' }}</p>
               <button v-if="store.isSuperuser" class="review-delete-button" @click="deleteReview(review.id)" :aria-label="t('common.delete')">
                 <i class="fa-solid fa-trash"></i>
               </button>
@@ -308,38 +322,38 @@ export const HomeView = defineComponent({
         </div>
       </section>
 
-      <section v-if="S('business').visible !== false" class="section-block business-band">
+      <section v-if="S('business').visible !== false" class="section-block home-band business-band">
         <div class="container-shell">
-          <div class="business-panel business-panel-wide glass-panel" v-reveal>
+          <div class="business-panel glass-panel" v-reveal>
             <h2>{{ tr(S('business').title) }}</h2>
             <p>{{ tr(S('business').text) }}</p>
-            <a v-if="tr(S('business').button) && leadsSomewhere(S('business').button_link)" class="btn btn-primary-strong business-cta"
+            <a v-if="tr(S('business').button) && leadsSomewhere(S('business').button_link)" class="btn btn-secondary-soft"
                :href="S('business').button_link" @click="followTarget($event, S('business').button_link)">{{ tr(S('business').button) }}</a>
           </div>
         </div>
       </section>
 
-      <section v-if="S('contact').visible !== false" class="section-block alt-surface" id="contact">
+      <section v-if="S('contact').visible !== false" class="section-block home-band" id="contact">
         <div class="container-shell">
-          <div class="contact-block" v-reveal>
-            <h2 class="contact-title">{{ tr(S('contact').title) || t('home.contactTitle') }}</h2>
-            <p v-if="tr(S('contact').text)" class="contact-intro">{{ tr(S('contact').text) }}</p>
-            <div class="contact-rows">
-              <a v-if="contact.address" :href="contact.maps_url || '#contact'" target="_blank" rel="noopener" class="contact-row">
-                <span class="contact-row-icon"><i class="fa-solid fa-location-dot"></i></span>
-                <span>{{ contact.address }}</span>
-              </a>
-              <a v-for="phone in (contact.phones || [])" :key="phone.number" :href="'tel:' + phone.number.replace(/\\s+/g, '')" class="contact-row">
-                <span class="contact-row-icon"><i class="fa-solid fa-phone"></i></span>
-                <span>{{ phone.label ? phone.label + ': ' : '' }}{{ phone.number }}</span>
-              </a>
-              <a v-if="contact.email" :href="'mailto:' + contact.email" class="contact-row">
-                <span class="contact-row-icon"><i class="fa-solid fa-envelope"></i></span>
-                <span>{{ contact.email }}</span>
-              </a>
-            </div>
-            <p v-if="tr(contact.note)" class="contact-note">{{ tr(contact.note) }}</p>
+          <div class="section-header" v-reveal>
+            <h2>{{ tr(S('contact').title) || t('home.contactTitle') }}</h2>
+            <p v-if="tr(S('contact').text)">{{ tr(S('contact').text) }}</p>
           </div>
+          <address class="tile-grid" v-reveal>
+            <component v-if="contact.address" :is="contact.maps_url ? 'a' : 'div'" :href="contact.maps_url || null" :target="contact.maps_url ? '_blank' : null" rel="noopener" class="tile">
+              <i class="tile-icon fa-solid fa-location-dot"></i>
+              <span class="tile-text"><strong>{{ contact.address }}</strong><small v-if="contact.city">{{ contact.city }}</small></span>
+            </component>
+            <a v-for="phone in phonesOf()" :key="phone.number" :href="phoneHref(phone.number)" class="tile">
+              <i class="tile-icon fa-solid fa-phone"></i>
+              <span class="tile-text"><strong>{{ phone.number }}</strong><small v-if="phone.label">{{ phone.label }}</small></span>
+            </a>
+            <a v-if="contact.email" :href="'mailto:' + contact.email" class="tile">
+              <i class="tile-icon fa-solid fa-envelope"></i>
+              <span class="tile-text"><strong>{{ contact.email.split('@')[0] }}<wbr />@{{ contact.email.split('@')[1] }}</strong><small>{{ t('reservation.email') }}</small></span>
+            </a>
+          </address>
+          <p v-if="tr(contact.note)" class="contact-note">{{ tr(contact.note) }}</p>
         </div>
       </section>
 
