@@ -135,7 +135,7 @@ export const AppNavbar = defineComponent({
     <header class="app-nav-wrap">
       <nav class="app-nav container-shell">
         <button class="brand-button" @click="handleBrandClick">
-          <img src="/static/images/mandala.png" alt="Masáže Vlčince" class="brand-logo" />
+          <img src="/static/images/mandala-logo.webp" width="288" height="192" alt="Masáže Vlčince" class="brand-logo" />
         </button>
 
         <button v-if="!isBooking" class="btn btn-primary-strong nav-reserve-compact" @click="goToPath('/reservation/')">{{ t('nav.reserve') }}</button>

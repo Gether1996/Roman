@@ -268,7 +268,10 @@ Hours stored as `HH:MM` strings.
 - Colours of `.btn` variants are set once in `vue-app.css` through `--btn-text`, `--btn-line` and Bootstrap's `--bs-btn-*-bg`; do not add `:hover` colours per page.
 - Headings of the public web follow one rule in `vue-app.css`: `h1` and `h2` Cormorant Garamond, `h3` Plus Jakarta Sans 700. Components set only the size.
 - On the homepage a solid button (`btn-primary-strong`) always means booking, other actions are `btn-secondary-soft`. Techniques and contact share the `.tile` component: rows in one panel on a phone, cards from 641 px.
-- **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid).
+- **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid). Only those two pages load it, through `loadFullCalendar()` in `static/vue/utils/assets.js`; the styles of `/sprava/` load with its layout. Do not add them back to `vue_app.html`.
+- Fonts are our own files in `static/fonts/` (Plus Jakarta Sans, Cormorant Garamond; latin + latin-ext, OFL), nothing comes from Google except in the e-mail template.
+- Images: logo `mandala-logo.webp`, homepage background `mandala-bg.webp`; the big `mandala.png` is only for `og:image`. Built-in therapist photos are at most 1200 px, the `-mini` ones 200 px. Homepage on a first visit stays under 2 MB.
+- `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
 - All API calls from JS use `fetch()` or jQuery AJAX with CSRF token (`csrfToken` injected via `base.html`).
 - JS files are in `static/scripts/`. Each page has its own JS file (e.g., `reservation.js`, `homepage.js`, `users.js`).

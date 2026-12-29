@@ -3,6 +3,7 @@ const { defineComponent, ref, computed, watch, onMounted, onBeforeUnmount } = Vu
 import { api, toastError, nowISO, todayISO, fmtDate } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { store } from '../../store.js';
+import { loadFullCalendar } from '../../utils/assets.js';
 
 const VIEW_KEY = 'adm_calendar_view';
 const WORKER_KEY = 'adm_calendar_worker';
@@ -58,7 +59,14 @@ export const CalendarView = defineComponent({
       }
     }
 
-    function init() {
+    async function init() {
+      try {
+        await loadFullCalendar();
+      } catch (error) {
+        toastError(error, 'Kalendár sa nepodarilo načítať.');
+        return;
+      }
+      if (!root.value) return; // the admin has left meanwhile
       const initial = readPref(VIEW_KEY, isMobile() ? 'listWeek' : 'timeGridWeek');
       calendar = new window.FullCalendar.Calendar(root.value, {
         locale: 'sk',

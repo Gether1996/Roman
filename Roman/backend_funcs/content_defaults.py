@@ -90,7 +90,7 @@ DEFAULT_CONTENT = {
             'kicker': t('Cenník', 'Pricing'),
             'title': t('Cenník služieb', 'Price list'),
             'text': t('Aktuálne ceny masáží a permanentiek.', 'Current prices of massages and passes.'),
-            'note': t('Ceny sú uvedené vrátane DPH (ak je uplatniteľná).', ''),
+            'note': t('Ceny sú uvedené vrátane DPH (ak je uplatniteľná).', 'Prices include VAT (where applicable).'),
         },
         'gallery': {
             'visible': True,

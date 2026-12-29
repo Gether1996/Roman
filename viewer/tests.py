@@ -103,6 +103,24 @@ class ContentTests(BaseTest):
             self.assertEqual(self.client.get(url).status_code, 403, url)
 
 
+class PageAssetsTests(BaseTest):
+    """collectstatic checks only files named in CSS and templates, not those in the Vue modules and default content."""
+
+    def test_static_files_named_in_code_exist(self):
+        root = Path(settings.BASE_DIR)
+        sources = [*(root / 'static/vue').rglob('*.js'), root / 'static/css/vue-app.css', root / 'Roman/backend_funcs/content_defaults.py']
+        used = {name for source in sources for name in re.findall(r'/static/([\w./@-]+\.\w+)', source.read_text(encoding='utf-8'))}
+        self.assertIn('images/mandala-logo.webp', used)
+        self.assertEqual([name for name in sorted(used) if not (root / 'static' / name).is_file()], [])
+
+    def test_page_loads_no_foreign_files_and_no_calendar(self):
+        html = self.client.get('/').content.decode()
+        files = re.findall(r'<(?:script|link rel="(?:stylesheet|preload|icon)")[^>]*?(?:src|href)="([^"]+)"', html)
+        self.assertTrue(files)
+        self.assertEqual([url for url in files if not url.startswith('/static/')], [])
+        self.assertNotIn('fullcalendar', html)
+
+
 class BookingTests(BaseTest):
     def test_public_booking_requires_consent(self):
         response = self.post('/create_reservation/', self.booking(consent=False))

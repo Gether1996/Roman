@@ -1,6 +1,7 @@
 const { createApp, defineComponent, h, computed, watch } = Vue;
 
 import { store } from './store.js';
+import { loadStyle } from './utils/assets.js';
 import { messages } from './messages.js';
 import { AppNavbar } from './components/AppNavbar.js';
 import { AuthModal } from './components/AuthModal.js';
@@ -46,9 +47,11 @@ function applyTextOverrides(texts) {
   }
 }
 
-// Admin panel views are loaded lazily – regular visitors never download them.
+const ADMIN_STYLES = ['admin', 'admin-catalog', 'admin-content', 'admin-controls'];
+
+// Admin panel views and styles are loaded lazily – regular visitors never download them.
 const admin = (file, name) => () => import(`./admin/views/${file}.js`).then((m) => m[name]);
-const AdminLayout = () => import('./admin/AdminLayout.js').then((m) => m.AdminLayout);
+const AdminLayout = () => Promise.all([import('./admin/AdminLayout.js'), ...ADMIN_STYLES.map(loadStyle)]).then(([m]) => m.AdminLayout);
 
 const routes = [
   { path: '/', component: HomeView, meta: { title: null } },
@@ -149,18 +152,25 @@ const app = createApp({
   render: () => h(AppRoot),
 });
 
+// Blocks lower on the page fade in half a screen before they are reached. Without IntersectionObserver
+// or when the visitor asks for less motion they are never hidden. Not for the first screen.
+const revealObserver = 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ? new IntersectionObserver((entries) => {
+    entries.filter((entry) => entry.isIntersecting).forEach(({ target }) => {
+      target.classList.add('reveal-visible');
+      revealObserver.unobserve(target);
+    });
+  }, { rootMargin: '50% 0px', threshold: 0 })
+  : null;
+
 app.directive('reveal', {
   mounted(el) {
+    if (!revealObserver) return;
     el.classList.add('reveal-block');
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('reveal-visible');
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.15 });
-    observer.observe(el);
+    revealObserver.observe(el);
+  },
+  unmounted(el) {
+    revealObserver?.unobserve(el);
   },
 });
 

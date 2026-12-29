@@ -3,6 +3,7 @@ const { useI18n } = VueI18n;
 
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { store } from '../store.js';
+import { loadFullCalendar } from '../utils/assets.js';
 import { escapeHtml, phoneHref } from '../utils/formatters.js';
 
 export const CalendarAdminView = defineComponent({
@@ -11,6 +12,7 @@ export const CalendarAdminView = defineComponent({
     const { t, locale } = useI18n();
     const calendarRoot = ref(null);
     const loading = ref(true);
+    const failed = ref(false);
     let calendar = null;
     let mobile = isMobileCalendar();
     let wideView = 'timeGridWeek'; // the view to return to when a phone or tablet is turned back
@@ -108,11 +110,21 @@ export const CalendarAdminView = defineComponent({
         return;
       }
 
-      const data = await fetchJSON('/api/admin-calendar/');
-      loading.value = false;
+      failed.value = false;
+      loading.value = true;
+      let data;
+      try {
+        [data] = await Promise.all([fetchJSON('/api/admin-calendar/'), loadFullCalendar()]);
+      } catch (error) {
+        failed.value = true;
+        return;
+      } finally {
+        loading.value = false;
+      }
 
       // C2 FIX: Wait for Vue to flush DOM before calendarRoot.value is available
       await nextTick();
+      if (!calendarRoot.value) return; // the admin has left meanwhile
 
       calendar = new window.FullCalendar.Calendar(calendarRoot.value, {
         initialView: isMobileCalendar() ? 'timeGridDay' : 'timeGridWeek',
@@ -186,6 +198,8 @@ export const CalendarAdminView = defineComponent({
       store,
       calendarRoot,
       loading,
+      failed,
+      loadCalendar,
       t,
     };
   },
@@ -202,6 +216,10 @@ export const CalendarAdminView = defineComponent({
       </div>
 
       <div v-else-if="loading" class="glass-panel centered-copy">{{ t('common.loading') }}</div>
+      <div v-else-if="failed" class="glass-panel centered-copy" role="alert">
+        <p>{{ t('reservation.loadFailed') }}</p>
+        <button type="button" class="btn btn-secondary-soft" @click="loadCalendar()">{{ t('reservation.retry') }}</button>
+      </div>
 
       <div v-else>
         <div class="cal-legend">

@@ -166,7 +166,7 @@ export const HomeView = defineComponent({
       </div>
 
       <section class="page-title-section container-shell" id="top">
-        <div class="page-title-wrap" v-reveal>
+        <div class="page-title-wrap">
           <h1 class="page-hero-title">{{ tr(hero.title) || 'Masáže Vlčince' }}</h1>
           <p v-if="tr(hero.subtitle)" class="page-hero-sub">{{ tr(hero.subtitle) }}</p>
           <div class="hero-actions hero-actions-centered">
@@ -177,7 +177,7 @@ export const HomeView = defineComponent({
       </section>
 
       <section v-if="promo.active" class="promo-bar container-shell">
-        <div class="promo-banner" :class="'promo-style-' + (promo.style || 'default')" v-reveal>
+        <div class="promo-banner" :class="'promo-style-' + (promo.style || 'default')">
 <span v-if="promo.style === 'festive'" class="promo-xmas" aria-hidden="true">
             <i class="fa-solid fa-tree promo-tree is-small"></i><span class="promo-tree-main"><i class="fa-solid fa-star promo-star"></i><i class="fa-solid fa-tree promo-tree"></i></span><i class="fa-solid fa-tree promo-tree is-small"></i>
           </span>
@@ -192,7 +192,7 @@ export const HomeView = defineComponent({
 
       <section v-if="hasHomeSection('services')" class="section-block container-shell" id="services">
         <div class="therapist-grid">
-          <article v-for="therapist in therapists" :key="therapist.key" class="therapist-card-modern glass-panel" v-reveal>
+          <article v-for="therapist in therapists" :key="therapist.key" class="therapist-card-modern glass-panel">
             <div class="therapist-visual">
               <img :src="therapist.photo" :alt="therapist.name" loading="lazy" />
               <h2>{{ therapist.name }}</h2>

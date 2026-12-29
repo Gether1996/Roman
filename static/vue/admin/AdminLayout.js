@@ -82,7 +82,7 @@ const AdminLogin = defineComponent({
   template: `
     <div class="adm-login">
       <form class="adm-login-card" @submit.prevent="submit">
-        <img src="/static/images/mandala.png" alt="" class="adm-login-logo" />
+        <img src="/static/images/mandala-logo.webp" alt="" class="adm-login-logo" />
         <h1>Administrácia</h1>
         <p>Masáže Vlčince – prihlásenie pre správcu webu</p>
         <p v-if="store.isAuthenticated && !store.isSuperuser" class="adm-alert is-warning">
@@ -176,7 +176,7 @@ export const AdminLayout = defineComponent({
     <div v-else class="adm-root adm-shell" :class="{ 'is-sidebar-open': ui.sidebarOpen }">
       <aside class="adm-sidebar">
         <div class="adm-brand">
-          <img src="/static/images/mandala.png" alt="" />
+          <img src="/static/images/mandala-logo.webp" alt="" />
           <div><strong>Masáže Vlčince</strong><span>Administrácia</span></div>
         </div>
         <nav class="adm-nav">
