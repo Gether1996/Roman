@@ -30,6 +30,13 @@ export const ReservationView = defineComponent({
     const smInfoOpen = ref(false);
     const calendarRoot = ref(null);
     const calendarLoading = ref(false);
+    const calendarError = ref(false);
+    const slotsLoading = ref(false);
+    const slotsError = ref(false);
+    const servicesLoading = ref(false);
+    const servicesError = ref(false);
+    const submitting = ref(false);
+    const fieldErrors = ref({});
     const errorMessage = ref('');
     const consent = ref(false);
     const activePassId = ref('');
@@ -47,6 +54,11 @@ export const ReservationView = defineComponent({
     const needsConsent = computed(() => !store.isSuperuser && booking.value.require_consent !== false);
 
     let calendar = null;
+    // Each new choice makes older, still running requests obsolete – a late answer
+    // must not overwrite the times of the therapist / day selected meanwhile.
+    let calendarRequest = 0;
+    let slotsRequest = 0;
+    let servicesRequest = 0;
 
     const filteredUsers = computed(() => {
       const query = normalizeText(userSearch.value);
@@ -76,16 +88,36 @@ export const ReservationView = defineComponent({
       return 5;
     });
 
+    const stepLabels = computed(() => [
+      t('reservation.pickWorker'),
+      t('reservation.pickDate'),
+      t('reservation.pickTime'),
+      t('reservation.pickService'),
+      t('reservation.details'),
+    ]);
+
+    const slotGroups = computed(() => {
+      const hour = (slot) => Number(String(slot).split(':')[0]);
+      return [
+        { key: 'morning', slots: availableSlots.value.filter((slot) => hour(slot) < 12) },
+        { key: 'afternoon', slots: availableSlots.value.filter((slot) => hour(slot) >= 12 && hour(slot) < 17) },
+        { key: 'evening', slots: availableSlots.value.filter((slot) => hour(slot) >= 17) },
+      ].filter((group) => group.slots.length);
+    });
+
     function resetAfterWorker() {
+      slotsRequest += 1;
+      slotsLoading.value = false;
+      slotsError.value = false;
       selectedDate.value = '';
-      selectedSlot.value = '';
-      selectedServiceId.value = '';
       availableSlots.value = [];
-      availableDurations.value = [];
-      errorMessage.value = '';
+      resetAfterDate();
     }
 
     function resetAfterDate() {
+      servicesRequest += 1;
+      servicesLoading.value = false;
+      servicesError.value = false;
       selectedSlot.value = '';
       selectedServiceId.value = '';
       availableDurations.value = [];
@@ -94,12 +126,17 @@ export const ReservationView = defineComponent({
 
     async function loadBootstrap() {
       loading.value = true;
-      const data = await fetchJSON('/api/reservation-bootstrap/');
-      userOptions.value = data.user_options || [];
-      form.name_surname = data.prefill?.name_surname || '';
-      form.email = data.prefill?.email || '';
-      form.phone = data.prefill?.phone || '';
-      loading.value = false;
+      try {
+        const data = await fetchJSON('/api/reservation-bootstrap/');
+        userOptions.value = data.user_options || [];
+        form.name_surname = data.prefill?.name_surname || '';
+        form.email = data.prefill?.email || '';
+        form.phone = data.prefill?.phone || '';
+      } catch (error) {
+        // Only the prefilled contact details are missing – booking still works.
+      } finally {
+        loading.value = false;
+      }
     }
 
     function fillUser(option) {
@@ -109,6 +146,7 @@ export const ReservationView = defineComponent({
       form.name_surname = option.name_surname || '';
       form.email = option.email || '';
       form.phone = option.phone || '';
+      fieldErrors.value = {};
     }
 
     function clearSelectedUser() {
@@ -127,9 +165,13 @@ export const ReservationView = defineComponent({
         return;
       }
 
+      calendarRequest += 1;
+      const request = calendarRequest;
       calendarLoading.value = true;
+      calendarError.value = false;
       try {
         const response = await fetchJSON(`/check_available_slots_ahead/${worker.value}/`);
+        if (request !== calendarRequest || !calendar) return;
         calendar.removeAllEvents();
         const isMobile = window.innerWidth < 640;
         const events = (response.events || []).map((event) => ({
@@ -140,8 +182,13 @@ export const ReservationView = defineComponent({
         }));
         calendar.addEventSource(events);
         markDisabledDays();
+      } catch (error) {
+        if (request !== calendarRequest || !calendar) return;
+        calendar.removeAllEvents();
+        markDisabledDays();
+        calendarError.value = true;
       } finally {
-        calendarLoading.value = false;
+        if (request === calendarRequest) calendarLoading.value = false;
       }
     }
 
@@ -175,7 +222,8 @@ export const ReservationView = defineComponent({
       const el = document.getElementById(refId);
       if (!el) return;
       const top = el.getBoundingClientRect().top + window.scrollY - 116;
-      window.scrollTo({ top, behavior: 'smooth' });
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
     }
 
     async function pickWorker(value) {
@@ -192,80 +240,114 @@ export const ReservationView = defineComponent({
 
     async function pickDate(rawDate) {
       selectedDate.value = rawDate;
+      availableSlots.value = [];
       resetAfterDate();
-      const response = await fetchJSON('/check_available_slots/', {
-        method: 'POST',
-        body: JSON.stringify({
-          worker: worker.value,
-          selectedDate: rawDate,
-        }),
-      });
-      availableSlots.value = response.available_slots || [];
-      await nextTick();
       markSelectedDay();
+      slotsRequest += 1;
+      const request = slotsRequest;
+      slotsLoading.value = true;
+      slotsError.value = false;
+      try {
+        const response = await fetchJSON('/check_available_slots/', {
+          method: 'POST',
+          body: JSON.stringify({
+            worker: worker.value,
+            selectedDate: rawDate,
+          }),
+        });
+        if (request !== slotsRequest) return;
+        availableSlots.value = response.available_slots || [];
+      } catch (error) {
+        if (request !== slotsRequest) return;
+        slotsError.value = true;
+      }
+      slotsLoading.value = false;
+      await nextTick();
       scrollToNext('res-step-time');
     }
 
     async function pickSlot(slot) {
       selectedSlot.value = slot;
       selectedServiceId.value = '';
-      const response = await fetchJSON(`/check_available_durations/${worker.value}/`, {
-        method: 'POST',
-        body: JSON.stringify({
-          pickedDateGeneralData: selectedDate.value,
-          timeSlot: slot,
-        }),
-      });
-      availableDurations.value = response.available_durations || [];
+      availableDurations.value = [];
+      servicesRequest += 1;
+      const request = servicesRequest;
+      servicesLoading.value = true;
+      servicesError.value = false;
+      try {
+        const response = await fetchJSON(`/check_available_durations/${worker.value}/`, {
+          method: 'POST',
+          body: JSON.stringify({
+            pickedDateGeneralData: selectedDate.value,
+            timeSlot: slot,
+          }),
+        });
+        if (request !== servicesRequest) return;
+        availableDurations.value = response.available_durations || [];
+      } catch (error) {
+        if (request !== servicesRequest) return;
+        servicesError.value = true;
+      }
+      servicesLoading.value = false;
       await nextTick();
       scrollToNext('res-step-service');
     }
 
     function validateForm() {
-      const errors = [];
+      const errors = {};
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
       if (!form.name_surname.trim()) {
-        errors.push(t('reservation.errorNoName'));
-      }
-      if (form.name_surname.trim().length > 150) {
-        errors.push(t('reservation.errorNameTooLong'));
+        errors.name_surname = t('reservation.errorNoName');
+      } else if (form.name_surname.trim().length > 150) {
+        errors.name_surname = t('reservation.errorNameTooLong');
       }
 
       if (!store.isSuperuser) {
         if (!form.email.trim()) {
-          errors.push(t('reservation.errorNoEmail'));
-        }
-        if (form.email.trim() && !emailPattern.test(form.email.trim())) {
-          errors.push(t('reservation.errorInvalidEmail'));
+          errors.email = t('reservation.errorNoEmail');
+        } else if (!emailPattern.test(form.email.trim())) {
+          errors.email = t('reservation.errorInvalidEmail');
         }
         if (!form.phone.trim()) {
-          errors.push(t('reservation.errorNoPhone'));
+          errors.phone = t('reservation.errorNoPhone');
         }
       }
 
       if (form.phone.trim().length > 20) {
-        errors.push(t('reservation.errorPhoneTooLong'));
+        errors.phone = t('reservation.errorPhoneTooLong');
       }
       if (form.note.trim().length > 200) {
-        errors.push(t('reservation.errorNoteTooLong'));
-      }
-      if (!selectedService.value) {
-        errors.push(t('reservation.errorNoService'));
+        errors.note = t('reservation.errorNoteTooLong');
       }
       if (needsConsent.value && !consent.value) {
-        errors.push(locale.value === 'en'
-          ? 'Please agree to the terms and conditions.'
-          : 'Prosím, potvrďte súhlas s obchodnými podmienkami.');
+        errors.consent = t('reservation.errorConsent');
       }
 
       return errors;
     }
 
+    function clearFieldError(name) {
+      if (fieldErrors.value[name]) {
+        fieldErrors.value = { ...fieldErrors.value, [name]: '' };
+      }
+    }
+
+    function focusFirstError() {
+      const el = document.querySelector('#res-step-details [aria-invalid="true"]');
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center' });
+    }
+
     async function submitReservation() {
-      const errors = validateForm();
-      if (errors.length) {
-        errorMessage.value = errors.join(' ');
+      if (submitting.value || !selectedService.value) return;
+
+      errorMessage.value = '';
+      fieldErrors.value = validateForm();
+      if (Object.keys(fieldErrors.value).length) {
+        await nextTick();
+        focusFirstError();
         return;
       }
 
@@ -296,6 +378,7 @@ export const ReservationView = defineComponent({
         return;
       }
 
+      submitting.value = true;
       try {
         const response = await fetchJSON('/create_reservation/', {
           method: 'POST',
@@ -330,6 +413,13 @@ export const ReservationView = defineComponent({
           title: message,
           confirmButtonColor: '#0f7e7a',
         });
+        // Somebody was faster – offer the current free times, keep the filled form.
+        if (error.data?.error_code === 'TIME_SLOT_TAKEN') {
+          refreshCalendarEvents();
+          await pickDate(selectedDate.value);
+        }
+      } finally {
+        submitting.value = false;
       }
     }
 
@@ -343,6 +433,13 @@ export const ReservationView = defineComponent({
         firstDay: 1,
         locale: store.language === 'sk' ? 'sk' : 'en',
         height: 'auto',
+        // Free days can be reached and chosen with the keyboard (Tab + Enter).
+        eventInteractive: true,
+        eventDidMount: (info) => {
+          const { title_sk: titleSk, title_en: titleEn } = info.event.extendedProps;
+          const title = (store.language === 'en' ? titleEn : titleSk) || info.event.title;
+          info.el.setAttribute('aria-label', `${formatDateInput(info.event.startStr)}: ${title}`);
+        },
         // Re-apply the disabled/selected day styling whenever the visible range
         // changes (e.g. navigating to the next month), not only when events load.
         datesSet: () => {
@@ -396,6 +493,7 @@ export const ReservationView = defineComponent({
     onBeforeUnmount(() => {
       if (calendar) {
         calendar.destroy();
+        calendar = null;
       }
     });
 
@@ -431,7 +529,12 @@ export const ReservationView = defineComponent({
       selectedSlot,
       selectedServiceId,
       availableSlots,
+      slotGroups,
+      slotsLoading,
+      slotsError,
       availableServices,
+      servicesLoading,
+      servicesError,
       userOptions,
       userSearch,
       filteredUsers,
@@ -440,10 +543,17 @@ export const ReservationView = defineComponent({
       smInfoOpen,
       form,
       errorMessage,
+      fieldErrors,
+      clearFieldError,
+      submitting,
       currentStep,
+      stepLabels,
       calendarRoot,
       calendarLoading,
+      calendarError,
+      refreshCalendarEvents,
       pickWorker,
+      pickDate,
       pickSlot,
       markSelectedDay,
       scrollToNext,
@@ -478,9 +588,13 @@ export const ReservationView = defineComponent({
               :class="{ active: currentStep >= step, done: currentStep > step }"
             >
               <span class="step-pip-dot"></span>
-              <span class="step-pip-label">{{ step === 1 ? t('reservation.pickWorker') : step === 2 ? t('reservation.pickDate') : step === 3 ? t('reservation.pickTime') : step === 4 ? t('reservation.pickService') : t('reservation.details') }}</span>
+              <span class="step-pip-label">{{ stepLabels[step - 1] }}</span>
             </div>
           </div>
+
+          <p class="step-current" aria-live="polite">
+            <strong>{{ t('reservation.step') }} {{ currentStep }}/5</strong> {{ stepLabels[currentStep - 1] }}
+          </p>
 
           <div class="reservation-column">
             <article class="glass-panel reservation-stage">
@@ -489,7 +603,9 @@ export const ReservationView = defineComponent({
                 <button
                   v-for="therapist in therapists"
                   :key="therapist.key"
+                  type="button"
                   class="worker-card"
+                  :aria-pressed="worker === therapist.key"
                   :class="{ active: worker === therapist.key, disabled: therapist.booking_enabled === false && !store.isSuperuser }"
                   :disabled="therapist.booking_enabled === false && !store.isSuperuser"
                   @click="pickWorker(therapist.key)"
@@ -518,33 +634,62 @@ export const ReservationView = defineComponent({
                   </div>
                 </div>
               </div>
+              <div v-if="calendarError" class="stage-error" role="alert">
+                <p>{{ t('reservation.loadFailed') }}</p>
+                <button type="button" class="btn btn-secondary-soft" @click="refreshCalendarEvents()">{{ t('reservation.retry') }}</button>
+              </div>
+              <p v-else class="calendar-hint">{{ t('reservation.calendarHint') }}</p>
               <div v-if="selectedDate" class="selection-pill">{{ formatDateInput(selectedDate) }}</div>
             </article>
 
             <article class="glass-panel reservation-stage" v-if="selectedDate" id="res-step-time">
               <h2>{{ t('reservation.pickTime') }}</h2>
-              <div v-if="availableSlots.length" class="slot-grid">
-                <button
-                  v-for="slot in availableSlots"
-                  :key="slot"
-                  class="slot-button"
-                  :class="{ active: selectedSlot === slot }"
-                  @click="pickSlot(slot)"
-                >
-                  {{ slot }}
-                </button>
+              <div v-if="slotsLoading" class="stage-loading" role="status">
+                <span class="calendar-spinner"></span> {{ t('reservation.loadingSlots') }}
               </div>
+              <div v-else-if="slotsError" class="stage-error" role="alert">
+                <p>{{ t('reservation.loadFailed') }}</p>
+                <button type="button" class="btn btn-secondary-soft" @click="pickDate(selectedDate)">{{ t('reservation.retry') }}</button>
+              </div>
+              <template v-else-if="slotGroups.length">
+                <div v-for="group in slotGroups" :key="group.key" class="slot-group" role="group" :aria-label="t('reservation.' + group.key)">
+                  <h3>{{ t('reservation.' + group.key) }}</h3>
+                  <div class="slot-grid">
+                    <button
+                      v-for="slot in group.slots"
+                      :key="slot"
+                      type="button"
+                      class="slot-button"
+                      :class="{ active: selectedSlot === slot }"
+                      :aria-pressed="selectedSlot === slot"
+                      @click="pickSlot(slot)"
+                    >
+                      {{ slot }}
+                    </button>
+                  </div>
+                </div>
+              </template>
               <p v-else class="centered-copy">{{ t('reservation.noSlots') }}</p>
             </article>
 
             <article class="glass-panel reservation-stage" v-if="selectedSlot" id="res-step-service">
               <h2>{{ t('reservation.pickService') }}</h2>
-              <div class="service-grid">
+              <div v-if="servicesLoading" class="stage-loading" role="status">
+                <span class="calendar-spinner"></span> {{ t('reservation.loadingServices') }}
+              </div>
+              <div v-else-if="servicesError" class="stage-error" role="alert">
+                <p>{{ t('reservation.loadFailed') }}</p>
+                <button type="button" class="btn btn-secondary-soft" @click="pickSlot(selectedSlot)">{{ t('reservation.retry') }}</button>
+              </div>
+              <p v-else-if="!availableServices.length" class="centered-copy">{{ t('reservation.noServices') }}</p>
+              <div v-else class="service-grid">
                 <button
                   v-for="service in availableServices"
                   :key="service.id"
+                  type="button"
                   class="service-card"
                   :class="{ active: selectedServiceId === service.id }"
+                  :aria-pressed="selectedServiceId === service.id"
                   @click="chooseService(service)"
                 >
                   <strong>{{ tr(service.name) }}</strong>
@@ -553,7 +698,7 @@ export const ReservationView = defineComponent({
               </div>
             </article>
 
-            <article class="glass-panel reservation-stage" v-if="currentStep >= 4" id="res-step-details">
+            <article class="glass-panel reservation-stage" v-if="currentStep === 5" id="res-step-details">
               <h2>{{ t('reservation.details') }}</h2>
 
               <div v-if="store.isSuperuser" class="admin-customer-picker">
@@ -591,28 +736,38 @@ export const ReservationView = defineComponent({
                 </div>
               </div>
 
+              <form novalidate @submit.prevent="submitReservation()">
               <label class="field">
                 <span>{{ t('reservation.nameSurname') }}*</span>
-                <input v-model.trim="form.name_surname" type="text" />
+                <input v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'"
+                  :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
+                <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
               </label>
 
               <label class="field">
                 <span>Email<span v-if="!store.isSuperuser">*</span></span>
-                <input v-model.trim="form.email" type="email" />
+                <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'"
+                  :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
+                <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ fieldErrors.email }}</small>
               </label>
 
               <label class="field">
                 <span>{{ t('reservation.phone') }}<span v-if="!store.isSuperuser">*</span></span>
-                <input v-model.trim="form.phone" type="text" />
+                <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'"
+                  :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
+                <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ fieldErrors.phone }}</small>
               </label>
 
               <label class="field">
                 <span>{{ t('reservation.note') }}</span>
-                <textarea v-model.trim="form.note" rows="4"></textarea>
+                <textarea v-model.trim="form.note" rows="3"
+                  :aria-invalid="!!fieldErrors.note" aria-describedby="err-note" @input="clearFieldError('note')"></textarea>
+                <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ fieldErrors.note }}</small>
+                <small class="field-count">{{ form.note.length }}/200</small>
               </label>
 
               <label v-if="needsConsent" class="consent-check">
-                <input type="checkbox" v-model="consent" />
+                <input type="checkbox" v-model="consent" :aria-invalid="!!fieldErrors.consent" aria-describedby="err-consent" @change="clearFieldError('consent')" />
                 <span v-if="locale === 'en'">
                   I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms and booking conditions</router-link>
                   and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.*
@@ -623,12 +778,15 @@ export const ReservationView = defineComponent({
                 </span>
               </label>
 
-              <p class="form-helper">{{ t('reservation.formHint') }}</p>
-              <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
+              <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
 
-              <button class="btn btn-primary-strong wide-button" @click="submitReservation()">
-                {{ t('reservation.finish') }}
+              <p class="form-helper">{{ t('reservation.formHint') }}</p>
+              <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
+
+              <button type="submit" class="btn btn-primary-strong wide-button booking-submit" :disabled="submitting">
+                {{ submitting ? t('reservation.sending') : t('reservation.finish') }}
               </button>
+              </form>
             </article>
           </div>
         </template>

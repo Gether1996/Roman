@@ -7,6 +7,15 @@ export function getCookie(name) {
   return '';
 }
 
+/** The CSRF cookie comes with every page, but a long-open tab can lose it
+ *  (cleared or expired cookies) and every POST would then fail with 403. */
+async function csrfToken() {
+  if (!getCookie('csrftoken')) {
+    await fetch('/', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+  }
+  return getCookie('csrftoken');
+}
+
 export async function fetchJSON(url, options = {}) {
   const config = {
     credentials: 'same-origin',
@@ -20,7 +29,7 @@ export async function fetchJSON(url, options = {}) {
 
   const method = (config.method || 'GET').toUpperCase();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    config.headers['X-CSRFToken'] = getCookie('csrftoken');
+    config.headers['X-CSRFToken'] = await csrfToken();
   }
 
   const response = await fetch(url, config);
