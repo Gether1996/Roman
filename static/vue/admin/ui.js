@@ -2,41 +2,9 @@
 const { reactive } = Vue;
 
 import { fetchJSON, getCookie } from '../utils/api.js';
+import { addDaysISO, todayISO, weekdayIndex } from '../utils/dates.js';
 
-export const TZ = 'Europe/Bratislava';
-
-// ------------------------------------------------------------------ dates/times
-// All dates from the backend are naive Bratislava local time, exchanged as ISO
-// strings. We never pass them through `new Date()` (that would shift them by the
-// browser's time zone) – we only re-arrange the parts.
-
-/** Current date/time parts in Slovakia, regardless of the browser's time zone. */
-export function nowParts() {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date());
-  const get = (type) => parts.find((p) => p.type === type)?.value || '00';
-  return { y: get('year'), m: get('month'), d: get('day'), hh: get('hour'), mm: get('minute'), ss: get('second') };
-}
-
-/** Today in Slovakia as YYYY-MM-DD. */
-export function todayISO() {
-  const p = nowParts();
-  return `${p.y}-${p.m}-${p.d}`;
-}
-
-/** Now in Slovakia as naive ISO YYYY-MM-DDTHH:MM:SS (for FullCalendar `now`). */
-export function nowISO() {
-  const p = nowParts();
-  return `${p.y}-${p.m}-${p.d}T${p.hh}:${p.mm}:${p.ss}`;
-}
-
-export function addDaysISO(iso, days) {
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d + days));
-  return date.toISOString().slice(0, 10);
-}
+export * from '../utils/dates.js';
 
 /** 'YYYY-MM-DD…' → 'DD. MM. YYYY' */
 export function fmtDate(value) {
@@ -60,9 +28,7 @@ export const MONTHS = ['január', 'február', 'marec', 'apríl', 'máj', 'jún',
 export const MONTHS_GEN = ['januára', 'februára', 'marca', 'apríla', 'mája', 'júna', 'júla', 'augusta', 'septembra', 'októbra', 'novembra', 'decembra'];
 
 export function weekday(iso, short = false) {
-  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
-  const idx = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return (short ? WEEKDAYS_SHORT : WEEKDAYS)[idx];
+  return (short ? WEEKDAYS_SHORT : WEEKDAYS)[weekdayIndex(iso)];
 }
 
 /** Human label: Dnes / Zajtra / Včera / 'pondelok 10. 11. 2026' */

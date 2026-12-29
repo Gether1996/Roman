@@ -1,251 +1,81 @@
-const { defineComponent, reactive, ref, onMounted } = Vue;
+const { computed, defineComponent, onBeforeUnmount, onMounted, reactive } = Vue;
 const { useI18n } = VueI18n;
 
-import { fetchJSON } from '../utils/api.js';
-import { formatDateInput } from '../utils/formatters.js';
-import { store } from '../store.js';
-
-const dayNames = [
-  ['monday', 'Monday'],
-  ['tuesday', 'Tuesday'],
-  ['wednesday', 'Wednesday'],
-  ['thursday', 'Thursday'],
-  ['friday', 'Friday'],
-  ['saturday', 'Saturday'],
-  ['sunday', 'Sunday'],
-];
-
-function makeWorkerState() {
-  return {
-    days_ahead: 30,
-    working_days: [],
-    hours: {
-      monday: { start: '08:00', end: '16:00' },
-      tuesday: { start: '08:00', end: '16:00' },
-      wednesday: { start: '08:00', end: '16:00' },
-      thursday: { start: '08:00', end: '16:00' },
-      friday: { start: '08:00', end: '16:00' },
-      saturday: { start: '08:00', end: '16:00' },
-      sunday: { start: '08:00', end: '16:00' },
-    },
-  };
-}
+import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { TimeOff } from '../components/TimeOff.js';
+import { section, store } from '../store.js';
+import { useSchedule, WEEK } from '../utils/schedule.js';
 
 export const SettingsView = defineComponent({
   name: 'SettingsView',
+  components: { ConfirmDialog, TimeOff },
   setup() {
-    const { t, locale } = useI18n();
-    const loading = ref(true);
-    const roman = reactive(makeWorkerState());
-    const evka = reactive(makeWorkerState());
-    const turnedOffDays = ref([]);
-    const selectedRestrictionIds = ref([]);
-    const showRestrictionForm = ref(false);
-    const restrictionForm = reactive({
-      worker: 'Roman',
-      date_from: '',
-      date_to: '',
-      whole_day: true,
-      time_from: '08:00',
-      time_to: '12:00',
-    });
+    const { t } = useI18n();
+    const schedule = useSchedule();
+    const { load, save, isValid } = schedule;
+    const result = reactive({ Roman: '', Evka: '' });
+    const ready = computed(() => !!schedule.workers.Roman);
+    const colorOf = (worker) => section('therapists', []).find((item) => item.key === worker)?.color || 'var(--brand)';
 
-    function applyWorkerState(target, source) {
-      target.days_ahead = source.days_ahead;
-      target.working_days = [...source.working_days];
-      for (const [day] of dayNames) {
-        target.hours[day].start = source.hours[day].start;
-        target.hours[day].end = source.hours[day].end;
-      }
-    }
+    const start = () => load().catch(() => null); // `failed` offers another try
 
-    async function loadSettings() {
-      if (!store.isSuperuser) {
-        loading.value = false;
-        return;
-      }
-
-      loading.value = true;
-      const data = await fetchJSON('/api/settings-bootstrap/');
-      applyWorkerState(roman, data.roman);
-      applyWorkerState(evka, data.evka);
-      turnedOffDays.value = data.turned_off_days || [];
-      loading.value = false;
-    }
-
-    function toggleWorkingDay(workerState, dayLabel) {
-      if (workerState.working_days.includes(dayLabel)) {
-        workerState.working_days = workerState.working_days.filter((day) => day !== dayLabel);
-      } else {
-        workerState.working_days = [...workerState.working_days, dayLabel];
-      }
-    }
-
-    async function saveWorker(workerKey, workerState) {
-      const body = {
-        [`days_ahead_${workerKey}`]: workerState.days_ahead,
-        [`selected_days_${workerKey}`]: workerState.working_days,
-      };
-
-      for (const [day] of dayNames) {
-        body[`time_from_${workerKey}_${day}`] = workerState.hours[day].start;
-        body[`time_to_${workerKey}_${day}`] = workerState.hours[day].end;
-      }
-
-      await fetchJSON('/save_settings/', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-
-      await window.Swal.fire({
-        icon: 'success',
-        title: t('admin.settingsSaved'),
-        confirmButtonColor: '#0f7e7a',
-      });
-    }
-
-    async function addRestriction() {
-      if (!restrictionForm.date_from || !restrictionForm.date_to) {
-        await window.Swal.fire({
-          icon: 'warning',
-          title: locale.value === 'en' ? 'Please choose both dates.' : 'Prosím vyberte obidva dátumy.',
-          confirmButtonColor: '#0f7e7a',
-        });
-        return;
-      }
-      if (restrictionForm.date_to < restrictionForm.date_from) {
-        await window.Swal.fire({
-          icon: 'warning',
-          title: locale.value === 'en' ? 'End date is before start date.' : 'Dátum "do" je pred dátumom "od".',
-          confirmButtonColor: '#0f7e7a',
-        });
-        return;
-      }
-      if (!restrictionForm.whole_day && restrictionForm.time_to <= restrictionForm.time_from) {
-        await window.Swal.fire({
-          icon: 'warning',
-          title: locale.value === 'en' ? 'End time must be after start time.' : 'Čas "do" musí byť po čase "od".',
-          confirmButtonColor: '#0f7e7a',
-        });
-        return;
-      }
-
+    async function saveWorker(worker) {
+      result[worker] = '';
+      if (!isValid(worker)) return;
       try {
-        await fetchJSON('/add_turned_off_day/', {
-          method: 'POST',
-          body: JSON.stringify({
-            worker: restrictionForm.worker,
-            date_from: restrictionForm.date_from,
-            date_to: restrictionForm.date_to,
-            whole_day: restrictionForm.whole_day,
-            time_from: restrictionForm.whole_day ? null : restrictionForm.time_from,
-            time_to: restrictionForm.whole_day ? null : restrictionForm.time_to,
-          }),
-        });
+        await save(worker);
+        store.notify(t('schedule.saved', { worker }));
       } catch (error) {
-        await window.Swal.fire({ icon: 'error', title: t('reservation.failed'), confirmButtonColor: '#0f7e7a' });
-        return;
-      }
-
-      showRestrictionForm.value = false;
-      restrictionForm.date_from = '';
-      restrictionForm.date_to = '';
-      restrictionForm.whole_day = true;
-      await loadSettings();
-    }
-
-    async function removeRestriction(id) {
-      const result = await window.Swal.fire({
-        title: t('admin.deleteRestrictionConfirm'),
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: t('common.delete'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#b83b5e',
-      });
-      if (!result.isConfirmed) return;
-      await fetchJSON('/delete_turned_off_day/', {
-        method: 'DELETE',
-        body: JSON.stringify({ turnedOffDayId: id }),
-      });
-      await loadSettings();
-    }
-
-    async function removeSelectedRestrictions() {
-      if (!selectedRestrictionIds.value.length) return;
-
-      const count = selectedRestrictionIds.value.length;
-      const result = await window.Swal.fire({
-        title: locale.value === 'en'
-          ? `Delete ${count} restriction${count > 1 ? 's' : ''}?`
-          : `Vymazať ${count} obmedzeni${count === 1 ? 'e' : count < 5 ? 'á' : 'í'}?`,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: t('admin.deleteSelected'),
-        cancelButtonText: t('common.cancel'),
-        confirmButtonColor: '#b83b5e',
-      });
-      if (!result.isConfirmed) return;
-
-      await fetchJSON('/delete_turned_off_days/', {
-        method: 'DELETE',
-        body: JSON.stringify({ ids: selectedRestrictionIds.value }),
-      });
-      selectedRestrictionIds.value = [];
-      await loadSettings();
-    }
-
-    const allSelected = Vue.computed(() =>
-      turnedOffDays.value.length > 0 &&
-      selectedRestrictionIds.value.length === turnedOffDays.value.length
-    );
-
-    function toggleSelectAll() {
-      if (allSelected.value) {
-        selectedRestrictionIds.value = [];
-      } else {
-        selectedRestrictionIds.value = turnedOffDays.value.map(item => String(item.id));
+        result[worker] = t('schedule.saveFailed');
       }
     }
 
-    // Open the native date/time picker (OS wheel on mobile) from anywhere on the field.
+    // Unsaved hours: the browser asks when the page is closed, the window below when the visitor goes elsewhere on the web
+    const leaving = reactive({ open: false, answer: null });
+    function warn(event) {
+      if (!schedule.anyDirty.value) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    VueRouter.onBeforeRouteLeave(() => {
+      if (!schedule.anyDirty.value) return true;
+      leaving.answer?.(false);
+      leaving.open = true;
+      return new Promise((resolve) => { leaving.answer = resolve; });
+    });
+    function answerLeaving(go) {
+      leaving.open = false;
+      leaving.answer?.(go);
+      leaving.answer = null;
+    }
+
+    /** Opens the native time picker (OS wheel on mobile) from anywhere on the field. */
     function openPicker(event) {
-      const input = event.currentTarget.querySelector('input') || event.currentTarget;
-      if (input && typeof input.showPicker === 'function') {
-        try { input.showPicker(); } catch (e) { /* ignore (not user-activated / unsupported) */ }
-      }
+      try { event.currentTarget.showPicker(); } catch (e) { /* ignore (not user-activated / unsupported) */ }
     }
 
-    onMounted(loadSettings);
+    function goToHours() {
+      const heading = document.getElementById('hours-title');
+      heading.scrollIntoView({ block: 'start' });
+      heading.focus({ preventScroll: true });
+    }
 
-    return {
-      store,
-      loading,
-      roman,
-      evka,
-      turnedOffDays,
-      selectedRestrictionIds,
-      showRestrictionForm,
-      restrictionForm,
-      dayNames,
-      formatDateInput,
-      openPicker,
-      toggleWorkingDay,
-      saveWorker,
-      addRestriction,
-      removeRestriction,
-      removeSelectedRestrictions,
-      allSelected,
-      toggleSelectAll,
-      t,
-      locale,
-    };
+    onMounted(() => {
+      window.addEventListener('beforeunload', warn);
+      if (store.isSuperuser) start();
+    });
+    onBeforeUnmount(() => window.removeEventListener('beforeunload', warn));
+
+    return { t, store, WEEK, ...schedule, result, ready, colorOf, start, saveWorker, leaving, answerLeaving, openPicker, goToHours };
   },
   template: `
-    <section class="page-section container-shell">
-      <div class="section-header">
+    <section class="page-section container-shell settings-page">
+      <div class="section-header admin-header">
         <span class="section-kicker">Admin</span>
-        <h1>{{ t('admin.settingsTitle') }}</h1>
+        <div class="settings-title">
+          <h1>{{ t('admin.settingsTitle') }}</h1>
+          <button v-if="ready" type="button" class="booking-link" @click="goToHours">{{ t('schedule.title') }}<i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
+        </div>
       </div>
 
       <div v-if="!store.isSuperuser" class="glass-panel centered-copy">
@@ -253,166 +83,58 @@ export const SettingsView = defineComponent({
         <router-link class="btn btn-primary-strong" to="/">{{ t('common.backHome') }}</router-link>
       </div>
 
-      <div v-else-if="loading" class="glass-panel centered-copy">{{ t('common.loading') }}</div>
+      <div v-else-if="!ready && loading" class="glass-panel centered-copy" role="status">{{ t('common.loading') }}</div>
+      <div v-else-if="!ready" class="glass-panel centered-copy" role="alert">
+        <p>{{ t('schedule.loadFailed') }}</p>
+        <button type="button" class="btn btn-primary-strong" @click="start">{{ t('schedule.retry') }}</button>
+      </div>
 
       <template v-else>
+        <time-off class="glass-panel settings-card" :records="daysOff" :reload="() => load(true)" />
+
+        <h2 id="hours-title" class="settings-hours-title" tabindex="-1">{{ t('schedule.title') }}</h2>
+        <p class="settings-hours-intro">{{ t('schedule.intro') }}</p>
         <div class="settings-grid">
-          <article
-            v-for="w in [{ key: 'roman', state: roman, name: 'Roman' }, { key: 'evka', state: evka, name: 'Evka' }]"
-            :key="w.key"
-            class="glass-panel settings-card"
-          >
-            <div class="settings-card-head">
-              <h2>
-                <span class="worker-dot" :style="w.name === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>
-                {{ w.name }}
-              </h2>
-              <button class="btn btn-primary-strong" @click="saveWorker(w.key, w.state)">{{ t('common.save') }}</button>
-            </div>
+          <form v-for="worker in ['Roman', 'Evka']" :key="worker" class="glass-panel settings-card" novalidate :aria-labelledby="'hours-' + worker" @submit.prevent="saveWorker(worker)">
+            <h3 :id="'hours-' + worker"><span class="worker-dot" :style="{ background: colorOf(worker) }"></span>{{ worker }}</h3>
 
-            <label class="field">
-              <span>{{ t('admin.daysAhead') }}</span>
-              <input class="ctrl" v-model.number="w.state.days_ahead" type="number" min="1" max="365" />
-            </label>
-
-            <div class="working-day-row">
-              <button
-                v-for="[dayKey, dayLabel] in dayNames"
-                :key="dayKey"
-                class="day-toggle"
-                :class="{ active: w.state.working_days.includes(dayLabel) }"
-                @click="toggleWorkingDay(w.state, dayLabel)"
-              >
-                {{ dayLabel.slice(0, 3) }}
-              </button>
-            </div>
-
-            <div class="settings-hours-grid">
-              <div
-                v-for="[dayKey, dayLabel] in dayNames"
-                :key="dayKey"
-                class="hours-row"
-                :class="{ off: !w.state.working_days.includes(dayLabel) }"
-              >
-                <strong>{{ dayLabel }}</strong>
-                <div class="hours-fields">
-                  <input class="ctrl ctrl-time" v-model="w.state.hours[dayKey].start" type="time" @click="openPicker($event)" />
-                  <span class="hours-dash">–</span>
-                  <input class="ctrl ctrl-time" v-model="w.state.hours[dayKey].end" type="time" @click="openPicker($event)" />
+            <div class="week">
+              <div v-for="item in WEEK" :key="item.day" class="week-row" :class="{ 'is-off': !works(worker, item.name) }" role="group" :aria-label="t('days.long.' + item.day)">
+                <label class="switch-inline">
+                  <input type="checkbox" role="switch" :checked="works(worker, item.name)" :aria-label="t('days.long.' + item.day)" @change="toggleDay(worker, item.name)" />
+                  <span class="week-long">{{ t('days.long.' + item.day) }}</span><span class="week-short" aria-hidden="true">{{ t('days.short.' + item.day) }}</span>
+                </label>
+                <div v-if="works(worker, item.name)" class="hours-fields">
+                  <input v-model="workers[worker].hours[item.day].start" class="ctrl ctrl-time" type="time" :aria-label="t('schedule.from', { day: t('days.long.' + item.day) })"
+                    :aria-invalid="!hoursOk(worker, item)" @click="openPicker" />
+                  <span class="hours-dash" aria-hidden="true">–</span>
+                  <input v-model="workers[worker].hours[item.day].end" class="ctrl ctrl-time" type="time" :aria-label="t('schedule.to', { day: t('days.long.' + item.day) })"
+                    :aria-invalid="!hoursOk(worker, item)" @click="openPicker" />
                 </div>
+                <span v-else class="week-off">{{ t('schedule.dayOff') }}</span>
+                <small v-if="!hoursOk(worker, item)" class="field-error" role="alert">{{ t('schedule.wrongHours') }}</small>
               </div>
             </div>
-          </article>
+
+            <div class="week-ahead">
+              <label :for="'days-ahead-' + worker">{{ t('schedule.daysAhead') }}</label>
+              <input :id="'days-ahead-' + worker" v-model.number="workers[worker].days_ahead" class="ctrl" type="number" inputmode="numeric" min="1" max="365" :aria-invalid="!daysAheadOk(worker)" />
+              <small v-if="!daysAheadOk(worker)" class="field-error" role="alert">{{ t('schedule.wrongDaysAhead') }}</small>
+            </div>
+
+            <p v-if="result[worker]" class="form-error" role="alert">{{ result[worker] }}</p>
+            <div class="week-save">
+              <span role="status">{{ isDirty(worker) ? t('schedule.changed') : '' }}</span>
+              <button v-if="isDirty(worker)" type="button" class="booking-link" :disabled="saving[worker]" @click="discard(worker)">{{ t('schedule.discard') }}</button>
+              <button type="submit" class="btn btn-primary-strong" :disabled="!isDirty(worker) || !isValid(worker) || saving[worker]">{{ saving[worker] ? t('common.loading') : t('common.save') }}</button>
+            </div>
+          </form>
         </div>
-
-        <article class="glass-panel settings-card">
-          <div class="settings-card-head">
-            <h2>{{ t('admin.restrictionsTitle') }}</h2>
-            <div class="inline-actions">
-              <button class="btn btn-secondary-soft" @click="showRestrictionForm = !showRestrictionForm">
-                <i class="fa-solid" :class="showRestrictionForm ? 'fa-xmark' : 'fa-plus'"></i>
-                {{ t('admin.addRestriction') }}
-              </button>
-              <button class="btn btn-danger-soft" @click="removeSelectedRestrictions()" :disabled="!selectedRestrictionIds.length">
-                <i class="fa-solid fa-trash"></i>
-                {{ t('admin.deleteSelected') }}
-                <span v-if="selectedRestrictionIds.length" class="del-count">{{ selectedRestrictionIds.length }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="showRestrictionForm" class="restriction-form">
-            <div class="rf-field">
-              <label>{{ t('admin.worker') }}</label>
-              <select class="ctrl ctrl-select" v-model="restrictionForm.worker">
-                <option value="Roman">Roman</option>
-                <option value="Evka">Evka</option>
-              </select>
-            </div>
-
-            <div class="rf-field">
-              <label>{{ locale === 'en' ? 'From' : 'Od' }}</label>
-              <div class="date-field" @click="openPicker($event)">
-                <input class="ctrl date-field-native" type="date" v-model="restrictionForm.date_from" />
-                <span class="date-field-display" :class="{ placeholder: !restrictionForm.date_from }">{{ restrictionForm.date_from ? formatDateInput(restrictionForm.date_from) : 'DD.MM.RRRR' }}</span>
-              </div>
-            </div>
-
-            <div class="rf-field">
-              <label>{{ locale === 'en' ? 'To' : 'Do' }}</label>
-              <div class="date-field" @click="openPicker($event)">
-                <input class="ctrl date-field-native" type="date" v-model="restrictionForm.date_to" />
-                <span class="date-field-display" :class="{ placeholder: !restrictionForm.date_to }">{{ restrictionForm.date_to ? formatDateInput(restrictionForm.date_to) : 'DD.MM.RRRR' }}</span>
-              </div>
-            </div>
-
-            <div class="rf-field rf-field-check">
-              <label class="switch-inline">
-                <input type="checkbox" v-model="restrictionForm.whole_day" />
-                <span>{{ t('admin.wholeDay') }}</span>
-              </label>
-            </div>
-
-            <div class="rf-field" v-if="!restrictionForm.whole_day">
-              <label>{{ locale === 'en' ? 'From (time)' : 'Od (čas)' }}</label>
-              <input class="ctrl ctrl-time" type="time" v-model="restrictionForm.time_from" @click="openPicker($event)" />
-            </div>
-            <div class="rf-field" v-if="!restrictionForm.whole_day">
-              <label>{{ locale === 'en' ? 'To (time)' : 'Do (čas)' }}</label>
-              <input class="ctrl ctrl-time" type="time" v-model="restrictionForm.time_to" @click="openPicker($event)" />
-            </div>
-
-            <div class="rf-field rf-actions">
-              <button class="btn btn-primary-strong wide-button" @click="addRestriction()">{{ t('common.save') }}</button>
-            </div>
-          </div>
-
-          <div class="restriction-table-wrap">
-            <table class="restriction-table">
-              <thead>
-                <tr>
-                  <th class="rt-check">
-                    <input type="checkbox" :checked="allSelected" @change="toggleSelectAll()" :indeterminate.prop="selectedRestrictionIds.length > 0 && !allSelected" :title="t('admin.selectAll')" />
-                  </th>
-                  <th>{{ t('admin.worker') }}</th>
-                  <th>{{ t('admin.date') }}</th>
-                  <th>{{ locale === 'en' ? 'Type' : 'Typ' }}</th>
-                  <th class="rt-action"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="!turnedOffDays.length">
-                  <td colspan="5" class="rt-empty">{{ locale === 'en' ? 'No restrictions yet' : 'Zatiaľ žiadne obmedzenia' }}</td>
-                </tr>
-                <tr
-                  v-for="item in turnedOffDays"
-                  :key="item.id"
-                  :class="{ selected: selectedRestrictionIds.includes(String(item.id)) }"
-                >
-                  <td class="rt-check">
-                    <input type="checkbox" v-model="selectedRestrictionIds" :value="String(item.id)" />
-                  </td>
-                  <td class="rt-worker">
-                    <span class="worker-dot" :style="item.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>
-                    {{ item.worker }}
-                  </td>
-                  <td class="rt-date">{{ item.date }}</td>
-                  <td>
-                    <span class="rt-type-badge" :class="item.whole_day ? 'whole' : 'partial'">
-                      {{ item.whole_day ? t('admin.wholeDay') : item.time_range }}
-                    </span>
-                  </td>
-                  <td class="rt-action">
-                    <button class="btn-icon btn-icon--del" :title="t('common.delete')" @click="removeRestriction(item.id)">
-                      <i class="fa-solid fa-trash"></i>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
       </template>
+
+      <confirm-dialog :open="leaving.open" :title="t('schedule.leaveTitle')" :confirm-label="t('schedule.leave')" :cancel-label="t('schedule.stay')" @confirm="answerLeaving(true)" @close="answerLeaving(false)">
+        <p>{{ t('schedule.leaveText') }}</p>
+      </confirm-dialog>
     </section>
   `,
 });

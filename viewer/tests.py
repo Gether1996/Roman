@@ -1190,6 +1190,168 @@ class SystemConfigTests(BaseTest):
         self.assertEqual(CONFIG.read_text(encoding='utf-8'), before)  # config.ini untouched
 
 
+class TimeOffTests(BaseTest):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.admin)
+        self.day = next_weekday('Monday')
+
+    def off(self, days=0, worker='Roman', start=None, end=None):
+        return TurnedOffDay.objects.create(worker=worker, date=self.day + timedelta(days=days), whole_day=start is None, time_from=start, time_to=end)
+
+    def add(self, client=None, **data):
+        return self.post('/add_turned_off_day/', {'workers': ['Roman'], 'date_from': self.day.isoformat(), 'date_to': self.day.isoformat(), 'whole_day': True, **data}, client)
+
+    def remove(self, *ids, client=None):
+        return (client or self.client).delete('/delete_turned_off_days/', json.dumps({'ids': ids}), content_type='application/json')
+
+    def slots(self, day=None, worker='Roman'):
+        return self.post('/check_available_slots/', {'worker': worker, 'selectedDate': (day or self.day).isoformat()}, Client()).json()['available_slots']
+
+    def stored(self):
+        return sorted(TurnedOffDay.objects.values_list('worker', 'date', 'whole_day', 'time_from', 'time_to'), key=str)
+
+    def summaries(self, action):
+        return list(AuditLog.objects.filter(area='days_off', action=action).order_by('id').values_list('summary', flat=True))
+
+    def test_only_the_superuser(self):
+        off = self.off()
+        undo = self.remove(self.off(1).id).json()['undo']
+        ordinary = Client()
+        ordinary.force_login(CustomUser.objects.create(email='a@test.sk', username='a@test.sk', is_staff=True))
+        self.assertEqual(self.post('/create_reservation/', self.booking(selectedDate=(self.day + timedelta(days=1)).isoformat()), Client()).status_code, 200)
+        for client in (Client(), ordinary):
+            for response in (self.remove(off.id, client=client), self.add(client, date_to=(self.day + timedelta(days=1)).isoformat(), check_reservations=True), self.post('/restore_turned_off_days/', {'undo': undo}, client),
+                             client.delete('/delete_turned_off_day/', json.dumps({'turnedOffDayId': off.id}), content_type='application/json')):
+                self.assertEqual(response.status_code, 403)
+                self.assertNotIn('Ján Test', response.content.decode())
+        self.assertEqual(TurnedOffDay.objects.get(), off)
+
+    def test_deleting_more_does_not_mind_what_is_gone(self):
+        first, second, stays = self.off(), self.off(1, start=time(9), end=time(10)), self.off(2)
+        gone = self.off(3)
+        gone_id = gone.id
+        gone.delete()
+        answer = self.remove(first.id, second.id, gone_id).json()
+        self.assertEqual((answer['deleted'], answer['missing']), (2, 1))
+        self.assertEqual(TurnedOffDay.objects.get(), stays)
+        again = self.remove(first.id).json()
+        self.assertEqual((again['deleted'], again['missing'], again['undo']), (0, 1, ''))
+
+    def test_undo_puts_back_exactly_the_same(self):
+        rows = [self.off(), self.off(1), self.off(2), self.off(1), self.off(1, 'Evka', time(8), time(12, 15)), self.off(1, 'Roman', time(9), time(10))]
+        before = self.stored()
+        undo = self.remove(*[row.id for row in rows]).json()['undo']
+        self.assertEqual(self.stored(), [])
+        self.assertEqual(self.post('/restore_turned_off_days/', {'undo': undo}).json()['restored'], 6)
+        self.assertEqual(self.stored(), before)
+        self.assertEqual(self.post('/restore_turned_off_days/', {'undo': undo}).json()['restored'], 0)  # a second tap doubles nothing
+        self.assertEqual(self.stored(), before)
+        day = f'{self.day:%d. %m. %Y}'
+        self.assertIn(f'Odstránené voľno – Roman: {day} – {self.day + timedelta(days=2):%d. %m. %Y} (celý deň)', self.summaries('delete'))
+        self.assertEqual([s.split(' – ', 1)[1] for s in self.summaries('delete')], [s.split(' – ', 1)[1] for s in self.summaries('restore')])
+
+    def test_undo_does_not_double_what_was_added_meanwhile(self):
+        undo = self.remove(self.off().id).json()['undo']
+        self.assertEqual(self.add().json()['created'], 1)
+        self.assertEqual(self.post('/restore_turned_off_days/', {'undo': undo}).json()['restored'], 0)
+        self.assertEqual(TurnedOffDay.objects.count(), 1)
+        # one of two identical ones: exactly the one comes back
+        twin = self.off()
+        undo = self.remove(twin.id).json()['undo']
+        self.post('/restore_turned_off_days/', {'undo': undo})
+        self.assertEqual(TurnedOffDay.objects.count(), 2)
+
+    def test_altered_or_old_undo_is_refused(self):
+        undo = self.remove(self.off().id).json()['undo']
+        for bad in (undo[:-2] + 'xx', '', None, 5):
+            response = self.post('/restore_turned_off_days/', {'undo': bad})
+            self.assertEqual((response.status_code, response.json()['error_code']), (400, 'UNDO_EXPIRED'))
+        with patch('django.core.signing.time.time', return_value=datetime.now().timestamp() + 25 * 3600):
+            self.assertEqual(self.post('/restore_turned_off_days/', {'undo': undo}).status_code, 400)
+        self.assertEqual(TurnedOffDay.objects.count(), 0)
+
+    def test_adding_for_both_and_never_twice(self):
+        until = (self.day + timedelta(days=2)).isoformat()
+        self.off(1)
+        answer = self.add(workers=['Roman', 'Evka'], date_to=until).json()
+        self.assertEqual((answer['created'], answer['existing']), (5, 1))
+        self.assertEqual(self.add(workers=['Roman', 'Evka'], date_to=until).json()['created'], 0)
+        self.assertEqual(self.add(workers=None, worker='Evka', whole_day=False, time_from='09:00', time_to='10:00').json()['created'], 1)
+        self.assertEqual(TurnedOffDay.objects.count(), 7)
+
+    def test_reservations_in_that_time_are_shown_first(self):
+        self.assertEqual(self.post('/create_reservation/', self.booking(), Client()).status_code, 200)  # Roman 10:00 - 11:00
+        part = {'whole_day': False, 'check_reservations': True}
+        for other in ({'workers': ['Evka'], 'check_reservations': True}, {**part, 'time_from': '11:00', 'time_to': '12:00'}, {**part, 'time_from': '09:00', 'time_to': '10:00'}):
+            self.assertEqual(self.add(**other).status_code, 200, other)
+        TurnedOffDay.objects.all().delete()
+        for hit in ({'check_reservations': True}, {**part, 'time_from': '10:45', 'time_to': '12:00'}, {'workers': ['Roman', 'Evka'], 'check_reservations': True}):
+            response = self.add(**hit)
+            self.assertEqual((response.status_code, response.json()['error_code']), (409, 'HAS_RESERVATIONS'))
+            found, = response.json()['reservations']
+            self.assertEqual((found['date'], found['time_from'], found['time_to'], found['name_surname'], found['worker'], found['waiting']),
+                             (self.day.isoformat(), '10:00', '11:00', 'Ján Test', 'Roman', True))
+        self.assertEqual(TurnedOffDay.objects.count(), 0)
+        before = Reservation.objects.values().get()
+        self.assertEqual(self.add().json()['created'], 1)  # decided to add it anyway
+        self.assertEqual(Reservation.objects.values().get(), before)
+        Reservation.objects.update(status='Zrušená zákazníkom', active=False)
+        self.assertEqual(self.add(date_to=(self.day + timedelta(days=1)).isoformat(), check_reservations=True).status_code, 200)
+
+    def test_wrong_input_is_refused_in_both_languages(self):
+        part = {'whole_day': False, 'time_from': '10:00', 'time_to': '12:00'}
+        answers = [self.add(**bad) for bad in (
+            {'workers': ['Peter']}, {'workers': None}, {'workers': 'Roman'}, {'date_from': ''}, {'date_from': '30.2.2027'}, {'date_from': 5}, {'date_to': '2020-01-01'}, {'date_to': '2099-01-01'},
+            {**part, 'time_to': ''}, {**part, 'time_to': '25:00'}, {**part, 'time_to': '12:00\n'}, {**part, 'time_to': '10:00'})]
+        answers += [self.remove(*bad) for bad in ((), ('x',), (True,), (-1,), (None,), ('9' * 30,))]
+        answers += [self.client.post(url, raw, content_type='application/json') for url in ('/add_turned_off_day/', '/restore_turned_off_days/', '/save_settings/') for raw in ('{', '[]')]
+        answers += [self.post('/save_settings/', {'selected_days_roman': bad}) for bad in ('Monday', ['Pondelok'], ['Monday', 'pondelok'])]
+        for response in answers:
+            data = response.json()
+            self.assertEqual(response.status_code, 400, data)
+            self.assertTrue(data['message_sk'] and data['message_en'] and data['message_sk'] != data['message_en'], data)
+        self.assertEqual(TurnedOffDay.objects.count(), 0)
+        self.assertEqual(self.client.get('/add_turned_off_day/').status_code, 405)
+
+    def test_offered_times_follow_the_time_off(self):
+        free = self.slots()
+        self.assertIn('09:00', free)
+        self.add()
+        self.assertEqual(self.slots(), [])
+        undo = self.remove(TurnedOffDay.objects.get().id).json()['undo']
+        self.assertEqual(self.slots(), free)
+        self.post('/restore_turned_off_days/', {'undo': undo})
+        self.assertEqual(self.slots(), [])
+        self.remove(TurnedOffDay.objects.get().id)
+        self.add(whole_day=False, time_from='10:00', time_to='13:00')
+        partly = self.slots()
+        self.assertFalse([slot for slot in partly if '10:00' <= slot < '13:00'])
+        self.assertEqual([slot for slot in free if slot >= '13:00'], [slot for slot in partly if slot >= '13:00'])
+
+    def test_days_are_stored_the_same_in_both_languages(self):
+        from viewer.models import ConfigEntry
+        # The page sends the names of WEEK (static/vue/utils/schedule.js), made from DAY_KEYS; only the labels are translated.
+        source = (settings.BASE_DIR / 'static/vue/utils/dates.js').read_text(encoding='utf-8')
+        keys = re.findall(r"'(\w+)'", re.search(r'DAY_KEYS = \[(.*?)\]', source, re.S).group(1))
+        names = [key.capitalize() for key in keys[1:] + keys[:1]]
+        self.assertEqual(names, ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])
+        messages = (settings.BASE_DIR / 'static/vue/messages.js').read_text(encoding='utf-8')
+        for label in ('Pondelok', 'Nedeľa', 'Monday', 'Sunday'):
+            self.assertRegex(messages, rf"(monday|sunday): '{label}'")
+
+        stored = []
+        for language in ('sk', 'en'):
+            self.client.cookies['django_language'] = language
+            response = self.post('/save_settings/', {'selected_days_roman': names[1:5], 'time_from_roman_tuesday': '09:30'})
+            self.assertEqual(response.status_code, 200, response.content)
+            stored.append((ConfigEntry.objects.get(section='settings-roman', key='working_days').value, ConfigEntry.objects.get(section='settings-roman', key='tuesday_starting_hour').value))
+        self.assertEqual(stored[0], stored[1])
+        self.assertEqual(stored[0], ("['Tuesday', 'Wednesday', 'Thursday', 'Friday']", '09:30'))
+        self.assertEqual(self.slots(), [])  # Monday is off
+        self.assertEqual(self.slots(self.day + timedelta(days=1))[0], '09:30')
+
+
 class AuditLogTests(BaseTest):
     def test_changes_are_logged_with_diffs(self):
         from viewer.models import AuditLog

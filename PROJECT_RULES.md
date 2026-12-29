@@ -83,7 +83,10 @@ Color coding: `get_color()` — cancelled = `#8B0000`; Evka = `#ff1493`; Roman =
 Represents a day or time range when a worker is unavailable.
 - `worker`, `date`, `whole_day` (bool), `time_from`, `time_to`
 - Can be a partial block (specific hours) or full-day block.
-- Range creation: admin passes `date_from`/`date_to` → a row per day is created.
+- Range creation: admin passes `date_from`/`date_to` → a row per day is created. What is there exactly the same is not added again; older duplicates and overlaps stay in the data, the overview only marks them.
+- `POST /add_turned_off_day/` (`workers`, `check_reservations`): with the check nothing is saved while there are reservations in that time, they come back as 409 `HAS_RESERVATIONS`. Nothing is ever cancelled by itself.
+- `DELETE /delete_turned_off_days/` (`ids`): one transaction, a missing row does not matter, returns `deleted`, `missing` and `undo` = signed description of what was deleted (24 h).
+  `POST /restore_turned_off_days/` puts back exactly that and only up to the number that was there, so a second tap doubles nothing. Both are in the history.
 
 ### `AlreadyMadeReservation`
 Saved clients the admin picks from when creating a reservation.
@@ -124,6 +127,9 @@ TIME_ZONE = 'UTC'
 - JavaScript receives `language_code` and `isEnglish` via inline `<script>` in `base.html`.
 - API responses that include messages must provide **both** `message_sk` and `message_en` keys so JS can display the correct language.
 - The language switch endpoint is `POST /switch_language/<language_code>/`.
+
+Vue: texts are in `static/vue/messages.js`, the same keys in both languages. Weekdays come from `days.long.*` / `days.short.*`, numbers of days from `days.count.*` with `pluralForm()`, dates from
+`formatPeriod()` in `static/vue/utils/dates.js` ("st 10. – pi 12. 2. 2027", "Wed 10 – Fri 12 Feb 2027"). `/sprava/` stays Slovak, shared components get `lang="sk"` there.
 
 **Rule:** Every user-facing string must be wrapped in `{% trans %}` in templates and `_()` / `gettext_lazy` in Python code.
 
@@ -281,7 +287,7 @@ Config sections:
 - `[settings-roman]` — `days_ahead`, `working_days`, `monday_starting_hour` … `sunday_ending_hour`
 - `[settings-evka]` — same structure
 
-Working days stored as a string list, e.g. `['Monday', 'Tuesday', 'Friday']`.  
+Working days stored as a string list, e.g. `['Monday', 'Tuesday', 'Friday']`. These English names are data, never a text on the screen; an unknown one is refused (400 `INVALID_DAYS`).  
 Hours stored as `HH:MM` strings.
 
 **Rule:** Never hardcode schedule times. Always read them via `system_config` (DB). The admin changes them in `/sprava/rozvrh` (`POST /save_settings/`).
@@ -326,6 +332,9 @@ Hours stored as `HH:MM` strings.
 - **Bootstrap 5** for layout and components.
 - **jQuery 3.6** for DOM manipulation and AJAX.
 - **SweetAlert2** for alerts and confirmations of the older pages. New ones use `ConfirmDialog.js` (keyboard and focus from `utils/dialog.js`), the profile has no SweetAlert window. A short success message that needs no answer: `store.notify(text)` (`SiteToast.js`, announced by screen readers).
+- **Overviews** (list with filters, sorting, pages and a selection) use `useListing()` from `static/vue/utils/listing.js` and draw it with `static/vue/components/DataList.js` (`skin` `web` / `panel`); do not write another copy.
+  Filters, sorting and the page are in the address, the selection only in memory. Tools appear only when they help: pages from the second page, filters from 7 rows. A narrow list (container query) becomes cards with one "Zoradiť".
+  What a filter hides is deleted only when the question before says so. Texts are in the `list.*` section. A list paged on the server can give `DataList` the same object.
 - Colours of `.btn` variants are set once in `vue-app.css` through `--btn-text`, `--btn-line` and Bootstrap's `--bs-btn-*-bg`; do not add `:hover` colours per page.
 - Headings of the public web follow one rule in `vue-app.css`: `h1` and `h2` Cormorant Garamond, `h3` Plus Jakarta Sans 700. Components set only the size.
 - On the homepage a solid button (`btn-primary-strong`) always means booking, other actions are `btn-secondary-soft`. Techniques and contact share the `.tile` component: rows in one panel on a phone, cards from 641 px.
@@ -392,6 +401,9 @@ phone or e-mail. "Rezervovať znova" opens step 1 with the same therapist and ma
 - On a phone (up to 640 px) a card shows when, who, what and the phone, the rest is under "Viac"; a waiting one has "Schváliť" and "Zrušiť" right away. The name opens the detail in `/sprava/`,
   closing it returns where it was opened (`closeModal` in `ReservationsView.js`).
 - In the table a row has at most 3 lines of notes, a click shows them whole.
+
+`/settings_view/` and `/sprava/rozvrh` are the same thing in two looks: time off = `static/vue/components/TimeOff.js` (rows from `utils/timeOff.js`: days in a row of one therapist and extent are one row), working hours = `useSchedule()` in `utils/schedule.js`.
+The nearest time off is on the first screen. "Uložiť" is after the fields and only for a change; leaving with unsaved hours asks. A change of time off never overwrites hours being edited.
 
 Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin/` has only what has not started yet, `/sprava/kalendar` everything):
 - In the week the time and the therapist come first and the name after them; colour = therapist, amber = waiting with a stripe in the colour of the therapist.

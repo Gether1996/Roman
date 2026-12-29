@@ -31,6 +31,7 @@ from Roman.backend_funcs.settings_view import (
     add_turned_off_day,
     delete_turned_off_day,
     delete_turned_off_days,
+    restore_turned_off_days,
     save_settings,
 )
 from Roman.backend_funcs.claim_reservations import claim_confirm, claim_request
@@ -100,6 +101,7 @@ urlpatterns = [
     path('add_turned_off_day/', add_turned_off_day, name='add_turned_off_day'),
     path('delete_turned_off_day/', delete_turned_off_day, name='delete_turned_off_day'),
     path('delete_turned_off_days/', delete_turned_off_days, name='delete_turned_off_days'),
+    path('restore_turned_off_days/', restore_turned_off_days, name='restore_turned_off_days'),
     path('switch_language/<str:language_code>/', switch_language, name='switch_language'),
     path('check_available_slots/', check_available_slots, name='check_available_slots'),
     path('check_available_slots_ahead/<str:worker>/', check_available_slots_ahead, name='check_available_slots_ahead'),

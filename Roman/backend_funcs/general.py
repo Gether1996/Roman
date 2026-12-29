@@ -199,15 +199,14 @@ def parse_working_days(raw_value):
 def settings_bootstrap(request):
     get_request_language(request)
 
-    if not request.user.is_authenticated:
-        return JsonResponse({'status': 'error'}, status=401)
     if not request.user.is_superuser:
-        return JsonResponse({'status': 'error'}, status=403)
+        return JsonResponse({'status': 'error', 'message_sk': 'Prístup zamietnutý.', 'message_en': 'Access denied.'},
+                            status=403 if request.user.is_authenticated else 401)
 
     reload_config(config)
 
     if 'settings-roman' not in config or 'settings-evka' not in config or 'settings' not in config:
-        return JsonResponse({'status': 'error', 'message': 'Server configuration missing.'}, status=503)
+        return JsonResponse({'status': 'error', 'message_sk': 'Na serveri chýbajú nastavenia.', 'message_en': 'The settings are missing on the server.'}, status=503)
 
     days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 

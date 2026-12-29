@@ -772,7 +772,7 @@ def user_item(request, user_id):
 # ------------------------------------------------------------------ history
 ACTION_LABELS = {
     'create': 'Vytvorené', 'update': 'Upravené', 'delete': 'Vymazané', 'approve': 'Schválené', 'cancel': 'Zrušené',
-    'restore': 'Obnovená verzia', 'reset': 'Obnovené pôvodné', 'reorder': 'Zmenené poradie', 'hide': 'Skryté',
+    'restore': 'Obnovené', 'reset': 'Obnovené pôvodné', 'reorder': 'Zmenené poradie', 'hide': 'Skryté',
     'show': 'Zobrazené', 'email': 'E-mail', 'login': 'Prihlásenie', 'import': 'Import',
 }
 

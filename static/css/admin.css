@@ -324,7 +324,31 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 .adm-week-row:nth-child(odd) { background: var(--a-surface-2); }
 .adm-week-row .adm-toggle { margin: 0; }
 .adm-week-hours { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.adm-week-row.is-off .adm-week-hours { opacity: .4; }
+
+/* Buttons after the fields, what is not saved is said beside them */
+.adm-week-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.adm-week-save > span { margin-right: auto; color: #92400e; font-size: .88rem; font-weight: 600; }
+.adm-week + .adm-field { margin-top: 1rem; }
+.adm-week-row .field-error { grid-column: 1 / -1; }
+
+/* ---------- overviews (DataList.js, TimeOff.js) and windows shared with the website ---------- */
+.list.is-panel, .is-panel .time-off-form { --l-line: var(--a-line); --l-field-line: var(--a-line-strong); --l-hover: #fafbf9; --l-chosen: var(--a-brand-soft); --l-quiet: #55636a; --l-pill: 9px; --l-size: .92rem; }
+.list.is-panel { scroll-margin-top: 80px; }
+.list.is-panel .list-seg { padding: 3px; border-radius: 11px; }
+.list.is-panel :is(.list-seg button, .list-link, .list-seg small) { font-size: .88rem; }
+.list.is-panel .list-bar { border-radius: var(--a-radius); }
+.time-off.is-panel { margin-bottom: 1rem; padding: 1.15rem 1.25rem; }
+.time-off.is-panel .time-off-head h2 { font-size: 1.05rem; font-weight: 700; }
+.modal-card.is-panel { border-radius: 16px; background: #fff; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.modal-card.auth-card.is-panel h2 { font-family: inherit; font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+.modal-card.is-panel .modal-close { top: .75rem; border-radius: 10px; }
+.modal-card.is-panel :is(.ctrl, .time-off-conflicts) { border-radius: var(--a-radius-sm); }
+.modal-card.is-panel .modal-actions .adm-btn { flex: 1; min-height: 2.75rem; }
+@media (pointer: fine) {
+  .list.is-panel :is(.list-seg button, .list-link, .list-sort select) { min-height: 2.25rem; }
+  .list.is-panel .list-table td { height: 3rem; }
+}
+@media (max-width: 680px) { .time-off.is-panel { padding: 1rem; } }
 
 /* ---------- reservation detail ---------- */
 .adm-detail-grid { display: grid; grid-template-columns: 130px 1fr; gap: .55rem 1rem; font-size: .92rem; margin: 0; }
@@ -454,7 +478,8 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 }
 .adm-week-hours { flex-wrap: nowrap; }
 @media (max-width: 420px) {
-  .adm-week-hours { flex-wrap: wrap; }
+  .adm-week-hours .adm-time-wrap { flex: 0 1 112px; }
+  .adm-week-hours .adm-time-wrap input.adm-time { width: 100% !important; }
 }
 
 /* ==========================================================================

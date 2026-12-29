@@ -16,7 +16,6 @@ import { NewPasswordView } from './views/NewPasswordView.js';
 // Everyday admin pages (simple, inside the normal website layout)
 import { AllReservationsView } from './views/AllReservationsView.js';
 import { CalendarAdminView } from './views/CalendarAdminView.js';
-import { SettingsView } from './views/SettingsView.js';
 
 const i18n = VueI18n.createI18n({
   legacy: false,
@@ -64,7 +63,7 @@ const routes = [
   // Everyday admin pages (as before). The full web administration lives separately under /sprava.
   { path: '/all_reservations/', component: AllReservationsView, meta: { title: { sk: 'Prehľad rezervácií', en: 'Reservations' } } },
   { path: '/calendar_view_admin/', component: CalendarAdminView, meta: { title: { sk: 'Kalendár', en: 'Calendar' } } },
-  { path: '/settings_view/', component: SettingsView, meta: { title: { sk: 'Nastavenia', en: 'Settings' } } },
+  { path: '/settings_view/', component: () => import('./views/SettingsView.js').then((m) => m.SettingsView), meta: { title: { sk: 'Nastavenia', en: 'Settings' } } },
   {
     path: '/sprava',
     component: AdminLayout,
