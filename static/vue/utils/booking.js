@@ -19,6 +19,12 @@ export const daysBetween = (from, to) => Math.round((toUtc(to) - toUtc(from)) / 
 export const mondayOf = (iso) => addDays(iso, -((new Date(toUtc(iso)).getUTCDay() + 6) % 7));
 export const addMinutes = (time, minutes) => toTime(toMinutes(time) + Number(minutes));
 
+/** Today on the clock of the visitor. */
+export const todayIso = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())).toISOString().slice(0, 10);
+};
+
 /** /check_available_slots/ returns every start with 30 free minutes. A longer massage
  *  fits when all the starts T, T+15 … T+(duration−30) are in that list. */
 export function startsFor(slots, duration) {

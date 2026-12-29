@@ -4,8 +4,9 @@ const { useI18n } = VueI18n;
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { normalizeText } from '../utils/formatters.js';
 import {
-  addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, weekdayNames,
+  addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
 } from '../utils/booking.js';
+import { forgetChoice, recallChoice, rememberChoice } from '../utils/bookingChoice.js';
 import { store, tr, section } from '../store.js';
 
 // Booking in 3 steps, one on the screen at a time: massage -> day and time -> contact details.
@@ -13,8 +14,10 @@ import { store, tr, section } from '../store.js';
 
 const PATH = '/reservation/';
 const DONE = 'hotovo';
+const TERM_GONE = 'term-gone'; // the time restored after a reload is not free any more
 const WEEKS_SHOWN = 4;
 const MAX_SEARCHED_DAYS = 5;
+const MIN_PHONE_DIGITS = 9;
 
 const isBookingPath = (path) => path.replace(/\/$/, '') === '/reservation';
 const stepLocation = (step) => ({ path: PATH, query: step === 1 ? {} : { krok: String(step) } });
@@ -23,7 +26,7 @@ const phoneHref = (number) => `tel:${String(number).replace(/[^+\d]/g, '')}`;
 /** What the client is booking – side card, top of step 3 and the final screen. */
 const BookingSummary = defineComponent({
   name: 'BookingSummary',
-  props: { service: Object, worker: String, date: String, slot: String, editable: Boolean },
+  props: { service: Object, worker: String, date: String, slot: String, email: String, editable: Boolean },
   emits: ['change'],
   setup() {
     const { t } = useI18n();
@@ -49,6 +52,10 @@ const BookingSummary = defineComponent({
         <dd v-if="editable && slot" class="booking-summary-edit">
           <button type="button" class="booking-link" :aria-label="t('reservation.change') + ': ' + t('reservation.stepTerm')" @click="$emit('change', 2)">{{ t('reservation.change') }}</button>
         </dd>
+      </div>
+      <div v-if="email">
+        <dt>{{ t('reservation.email') }}</dt>
+        <dd class="booking-summary-email">{{ email }}</dd>
       </div>
     </dl>
   `,
@@ -254,16 +261,22 @@ export const ReservationView = defineComponent({
       selectedDate.value = date;
       dayChosen.value = true;
       showPageOf(date);
+      await fillTimes(request, date);
+    }
+
+    /** False = something else was chosen meanwhile. */
+    async function fillTimes(request, date) {
       try {
         const slots = await fetchSlots(date);
-        if (request !== slotsRequest) return;
+        if (request !== slotsRequest) return false;
         daySlots.value = slots;
         checkedDays.value = { ...checkedDays.value, [date]: slots };
       } catch (error) {
-        if (request !== slotsRequest) return;
+        if (request !== slotsRequest) return false;
         slotsError.value = true;
       }
       slotsLoading.value = false;
+      return true;
     }
 
     function pickDay(date) {
@@ -349,8 +362,11 @@ export const ReservationView = defineComponent({
 
     const errorText = computed(() => (submitError.value
       ? localizedBackendMessage(submitError.value, locale.value, t('reservation.failed')) : ''));
-    const conflictText = computed(() => (conflict.value
-      ? `${localizedBackendMessage(conflict.value, locale.value, t('reservation.failed'))} ${t('reservation.keptData')}` : ''));
+    const conflictText = computed(() => {
+      if (!conflict.value) return '';
+      if (conflict.value === TERM_GONE) return t('reservation.termGone');
+      return `${localizedBackendMessage(conflict.value, locale.value, t('reservation.failed'))} ${t('reservation.keptData')}`;
+    });
 
     const userOptions = ref([]);
     const usersError = ref(false);
@@ -422,6 +438,8 @@ export const ReservationView = defineComponent({
         }
         if (!form.phone.trim()) {
           errors.phone = t('reservation.errorNoPhone');
+        } else if (form.phone.replace(/\D/g, '').length < MIN_PHONE_DIGITS) {
+          errors.phone = t('reservation.errorInvalidPhone');
         }
       }
 
@@ -470,6 +488,7 @@ export const ReservationView = defineComponent({
         date: selectedDate.value,
         slot: selectedSlot.value,
         name: form.name_surname,
+        email: form.email,
         admin: store.isSuperuser,
       };
       let failure = null;
@@ -493,6 +512,7 @@ export const ReservationView = defineComponent({
         failure = error.data || {};
       }
       submitting.value = false;
+      if (!failure) forgetChoice();
       if (!root.value) return; // the client has left the page meanwhile
 
       if (!failure) {
@@ -553,6 +573,56 @@ export const ReservationView = defineComponent({
       if (worker.value && store.isSuperuser) loadDays();
     });
 
+    // --- After a reload ---------------------------------------------------
+    /** Brings back only what is still offered; personal data are never kept. */
+    function restoreChoice() {
+      const saved = recallChoice();
+      if (!saved || !bookableTherapists.value.some((item) => item.key === saved.worker)) return;
+      worker.value = saved.worker;
+      loadDays();
+      if (!services.value.some((service) => service.id === saved.service)) return;
+      selectedServiceId.value = saved.service;
+      if (saved.date && saved.date >= todayIso()) {
+        selectedDate.value = saved.date;
+        selectedSlot.value = saved.slot;
+        dayChosen.value = !!saved.slot;
+        recheckTerm();
+      } else if (saved.slot) {
+        conflict.value = TERM_GONE;
+      }
+    }
+
+    /** The time stays chosen while it is being checked; a failed check is left to the server when sending. */
+    async function recheckTerm() {
+      slotsRequest += 1;
+      slotsLoading.value = true;
+      if (!await fillTimes(slotsRequest, selectedDate.value) || slotsError.value || submitting.value) return;
+      if (selectedSlot.value && !starts.value.includes(selectedSlot.value)) {
+        selectedSlot.value = '';
+        conflict.value = TERM_GONE;
+        dayChosen.value = starts.value.length > 0; // a full day is replaced by the nearest free one
+        if (step.value === 3) goStep(2);
+      }
+      if (step.value === 2 && daysLoaded.value && !daysError.value) ensureDay();
+    }
+
+    function saveChoice() {
+      if (result.value) {
+        forgetChoice();
+        return;
+      }
+      rememberChoice({
+        role: store.role, worker: worker.value, service: selectedServiceId.value, date: selectedDate.value, slot: selectedSlot.value,
+      });
+    }
+
+    // Without the content nothing can be checked, so the saved choice waits for the next load.
+    if (store.content) {
+      restoreChoice();
+      saveChoice();
+    }
+    watch([worker, selectedServiceId, selectedDate, selectedSlot, () => store.role], saveChoice);
+
     // --- Page -------------------------------------------------------------
     // CSS needs to know about the booking outside this component: the menu scrolls away
     // on mobile and the cookie notice must not cover the bar with the price.
@@ -605,7 +675,7 @@ export const ReservationView = defineComponent({
           <h1 class="booking-title" tabindex="-1">{{ result.admin ? t('reservation.doneCreated') : t('reservation.donePending') }}</h1>
           <p v-if="!result.admin">{{ tr(booking.success_message) }}</p>
           <p v-else>{{ result.name }}</p>
-          <booking-summary :service="result.service" :worker="result.worker" :date="result.date" :slot="result.slot" />
+          <booking-summary :service="result.service" :worker="result.worker" :date="result.date" :slot="result.slot" :email="result.admin ? '' : result.email" />
           <template v-if="!result.admin">
             <p v-if="contact.address" class="booking-done-place">
               <i class="fa-solid fa-location-dot"></i>

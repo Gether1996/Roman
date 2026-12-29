@@ -3125,6 +3125,7 @@ p.stage-error { margin-top: 0; line-height: 1.5; font-weight: 600; }
 .booking-summary dd { grid-column: 1; margin: 0; line-height: 1.45; }
 .booking-summary dd strong, .booking-summary dd span { display: block; }
 .booking-summary dd strong::first-letter { text-transform: uppercase; }
+.booking-summary dd.booking-summary-email { font-weight: 700; overflow-wrap: anywhere; }
 .booking-summary dd.is-empty { color: var(--muted); }
 .booking-summary dd.booking-summary-edit { grid-column: 2; grid-row: 1 / span 2; }
 .booking-summary .booking-link { font-size: .92rem; }
@@ -3184,6 +3185,8 @@ form > .booking-submit { margin-top: 1rem; }
   /* The menu scrolls away with the page: small screens need the room */
   html.booking-open .app-nav-wrap { position: absolute; }
   html.booking-active .app-main { padding-bottom: 0; }
+  /* The cookie notice must not cover the services either, it waits at the end of the page */
+  html.booking-open .cookie-banner { position: static; transform: none; margin: 0 auto 1rem; }
   .booking-step-2, .booking-step-3 { min-height: 100vh; min-height: 100svh; }
 }
 

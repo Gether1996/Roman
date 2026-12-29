@@ -146,12 +146,17 @@ TIME_ZONE = 'UTC'
    service fits are shown: start `T` fits duration `D` when all of `T, T+15 … T+(D−30)` are in `available_slots`
    (`static/vue/utils/booking.js`, kept in sync with `POST /check_available_durations/<worker>/` by a test).
 3. **Details** (`?krok=3`) – name, email, phone, optional note and consent, with a summary instead of a confirmation dialog.
+   The client's phone needs at least 9 digits (checked only in the form; the admin is not limited).
 4. `POST /create_reservation/` creates the reservation with `active=False`, `status="Čaká sa schválenie"`.
    On `409 TIME_SLOT_TAKEN` the client returns to step 2 on the same day with fresh times; the filled details stay.
 5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link.
 6. The confirmation screen (`?krok=hotovo`) replaces step 3; the choices are cleared, so Back cannot send the booking again.
 
 The step is in the address, personal data never.
+
+The choices (therapist, massage, day, time) survive a reload in `sessionStorage` (`static/vue/utils/bookingChoice.js`): only what is
+still offered is restored and the time is checked again (taken → step 2). Never store the name, email, phone or note there.
+Cleared after sending and after signing out.
 
 ### Admin booking flow:
 1. Admin uses the same page (today and a longer calendar, saved clients, no consent, email and phone optional). Reservation is

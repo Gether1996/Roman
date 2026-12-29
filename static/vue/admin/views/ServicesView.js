@@ -175,7 +175,7 @@ export const ServicesView = defineComponent({
           </div>
 
           <div>
-            <a-card title="Čo uvidí zákazník" icon="fa-eye" description="Ponuka v kroku „Vyberte službu“ podľa terapeuta. Zobrazujú sa len služby, ktoré sa časovo zmestia do vybraného termínu.">
+            <a-card title="Čo uvidí zákazník" icon="fa-eye" description="Služby, ktoré si klient môže vybrať u daného terapeuta. Termín si vyberá až potom.">
               <div v-for="group in previewByWorker" :key="group.worker" style="margin-bottom:1rem">
                 <p class="adm-subtitle">{{ group.worker }}</p>
                 <div class="adm-preview">

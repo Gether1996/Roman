@@ -1,6 +1,7 @@
 const { reactive } = Vue;
 
 import { fetchJSON } from './utils/api.js';
+import { dropForeignChoice } from './utils/bookingChoice.js';
 
 export const store = reactive({
   isBootstrapped: false,
@@ -18,12 +19,17 @@ export const store = reactive({
   bookingRules: { lead_days: 2 },
   homeMedia: { gallery: true, vouchers: true },
   authModalMode: null,
+  get role() {
+    if (this.isSuperuser) return 'admin';
+    return this.isAuthenticated ? 'client' : 'guest';
+  },
   async bootstrap() {
     const data = await fetchJSON('/api/bootstrap/');
     this.isAuthenticated = data.is_authenticated;
     this.isSuperuser = data.is_superuser;
     this.language = data.language || 'sk';
     this.user = data.user || this.user;
+    dropForeignChoice(this.role);
     if (data.content) this.content = data.content;
     if (data.booking_rules) this.bookingRules = data.booking_rules;
     if (data.home_media) this.homeMedia = data.home_media;
