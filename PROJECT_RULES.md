@@ -395,6 +395,8 @@ CalendarAdminView.js, SettingsView.js) – the user menu links there, e-mails li
 `/all_reservations/` is a table above 1240 px and cards below (phones, tablets); a new column or action belongs to both.
 Django admin (`/admin/`) is kept as "Pokročilá správa dát".
 
+- `/sprava/rezervacie` shows a line per reservation only when the card is wide enough for it with "Schváliť" (container query in `admin.css`, about 860 px), otherwise cards.
+  Touch devices (`pointer: coarse`) get targets of at least 44 px, a mouse keeps the dense look.
 - Frontend: `static/vue/admin/` (`AdminLayout.js`, `ui.js`, `components.js`, `useContent.js`, `views/*`),
   styles `static/css/admin.css` (+ `admin-catalog.css`, `admin-content.css`). Admin views are lazy-loaded.
 - API: `Roman/backend_funcs/admin_api.py`, all under `/api/admin/…`, superuser only.

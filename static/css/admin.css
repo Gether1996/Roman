@@ -65,14 +65,15 @@ body.adm-body { background: #f3f4f1; }
   height: 62px; padding: 0 1.5rem; background: rgba(243, 244, 241, .88); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--a-line);
 }
-.adm-topbar-title { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1rem; }
+.adm-topbar-title { display: flex; align-items: center; gap: .6rem; flex: 1; min-width: 0; font-weight: 700; font-size: 1rem; }
+.adm-topbar-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adm-topbar-title i { color: var(--a-brand); }
-.adm-topbar-right { margin-left: auto; display: flex; align-items: center; gap: .75rem; }
+.adm-topbar-right { flex: none; display: flex; align-items: center; gap: .75rem; white-space: nowrap; }
 .adm-today { font-size: .85rem; color: var(--a-muted); display: inline-flex; gap: .4rem; align-items: center; }
 .adm-en-switch { display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; color: var(--a-muted); cursor: pointer; margin: 0; }
 .adm-user { display: inline-flex; align-items: center; gap: .45rem; border: 0; background: transparent; color: var(--a-muted); padding: .2rem; }
 .adm-avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--a-brand); color: #fff; font-weight: 700; }
-.adm-burger { display: none; }
+.adm-icon-btn.adm-burger { display: none; }
 .adm-content { padding: 1.5rem; max-width: 1280px; width: 100%; margin: 0 auto; padding-bottom: 6rem; }
 
 /* ---------- page head ---------- */
@@ -139,10 +140,10 @@ body.adm-body { background: #f3f4f1; }
 .adm-monthday { display: flex; gap: .4rem; }
 .adm-monthday select:first-child { width: 80px; flex: none; }
 
-.adm-image-row { display: flex; gap: 1rem; align-items: flex-start; }
+.adm-image-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 .adm-image-preview { width: 160px; flex: none; border-radius: var(--a-radius-sm); background: var(--a-surface-2); border: 1px dashed var(--a-line-strong); overflow: hidden; display: grid; place-items: center; color: var(--a-faint); font-size: .82rem; }
 .adm-image-preview img { width: 100%; height: 100%; object-fit: cover; }
-.adm-image-actions { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.adm-image-actions { flex: 1 1 190px; min-width: 0; display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
 
 .adm-icon-picker { position: relative; }
 .adm-icon-current { display: inline-flex; align-items: center; gap: .6rem; border: 1px solid var(--a-line-strong); background: #fff; border-radius: var(--a-radius-sm); padding: .5rem .8rem; font-size: .9rem; }
@@ -220,7 +221,7 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 .adm-row-time small { display: block; color: var(--a-muted); font-weight: 500; font-size: .76rem; }
 .adm-row-main { flex: 1; min-width: 0; }
 .adm-row-main strong { display: block; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.adm-row-main span { color: var(--a-muted); font-size: .84rem; }
+.adm-row-main span { color: var(--a-muted); font-size: .84rem; overflow-wrap: anywhere; }
 .adm-row-actions { display: flex; gap: .3rem; flex: none; }
 .adm-row.is-clickable { cursor: pointer; border-radius: 10px; }
 .adm-row.is-clickable:hover { background: var(--a-surface-2); }
@@ -371,16 +372,17 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
   .adm-cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
-  .adm-sidebar { transform: translateX(-100%); box-shadow: var(--a-shadow-lg); }
-  .adm-shell.is-sidebar-open .adm-sidebar { transform: none; }
+  .adm-sidebar { transform: translateX(-100%); }
+  .adm-shell.is-sidebar-open .adm-sidebar { transform: none; box-shadow: var(--a-shadow-lg); }
   .adm-shell.is-sidebar-open .adm-sidebar-backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 55; }
   .adm-main { margin-left: 0; }
-  .adm-burger { display: inline-grid; }
+  .adm-icon-btn.adm-burger { display: inline-grid; }
   .adm-savebar { left: 0; }
   .adm-topbar { padding: 0 1rem; }
   .adm-content { padding: 1rem; padding-bottom: 7rem; }
 }
 @media (max-width: 680px) {
+  a.adm-btn { white-space: normal; text-align: center; }
   .hide-sm { display: none !important; }
   .adm-grid-2, .adm-grid-3 { grid-template-columns: minmax(0, 1fr); }
   .adm-stats { gap: .6rem; }
@@ -410,17 +412,25 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
   .adm-savebar-actions .adm-btn.is-primary { flex: 1; }
   .adm-savebar-actions .adm-btn { padding: .5rem .8rem; }
   .adm-savebar.is-dirty .adm-savebar-actions .adm-btn.is-primary { box-shadow: 0 0 0 3px rgba(245, 158, 11, .35); }
-  .adm-topbar-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+  .adm-topbar, .adm-topbar-right { gap: .5rem; }
+  .adm-topbar-title i { display: none; }
   .adm-card-head, .adm-card-body { padding-left: 1rem; padding-right: 1rem; }
   .adm-modal-backdrop { padding: 0; align-items: stretch; }
   .adm-modal, .adm-modal.is-wide { width: 100%; border-radius: 0; min-height: 100vh; }
   .adm-modal-foot { position: sticky; bottom: 0; border-radius: 0; }
+  .adm-modal-foot .adm-btn.is-primary { flex: 1 1 45%; }
   .adm-modal-head { position: sticky; top: 0; background: #fff; z-index: 2; }
   .adm-btn-group { max-width: 100%; }
 }
 @media (max-width: 680px) {
-  .adm-list-item-head { gap: .4rem; padding: .6rem .6rem; }
-  .adm-list-item-head strong { white-space: normal; line-height: 1.25; font-size: .92rem; }
+  /* The badge goes under the name, beside it the name would break in the middle of a word */
+  .adm-list-item-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .15rem .3rem; padding: .5rem .3rem; }
+  .adm-list-item-head .adm-handle-btn { grid-column: 1; grid-row: 1 / 4; }
+  .adm-list-item-head strong, .adm-list-item-head .adm-badge { grid-column: 2; justify-self: start; }
+  .adm-list-item-head strong:not(:has(~ .adm-badge:not(.hide-sm))) { grid-row: 1 / 4; align-self: center; }
+  .adm-list-item-head .adm-list-actions { grid-column: 3; grid-row: 1 / 4; align-self: center; }
+  .adm-list-item-head > i { display: none; }
+  .adm-list-item-head strong { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; font-size: .92rem; }
   .adm-list-actions .adm-icon-btn { width: 30px; height: 30px; }
 }
 
@@ -448,6 +458,7 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
 .adm-hist-summary { font-weight: 600; font-size: .92rem; line-height: 1.4; word-break: break-word; }
 .adm-hist-time { color: #94a3a6; font-size: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .adm-hist-meta { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; margin-top: .25rem; color: #66757a; font-size: .8rem; }
+.adm-hist-meta > * { min-width: 0; overflow-wrap: anywhere; }
 .adm-hist-meta i { margin-right: .2rem; }
 .adm-hist-toggle { border: 0; background: transparent; color: #0f7e7a; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; padding: 0; }
 .adm-hist-toggle:hover { text-decoration: underline; }
@@ -467,4 +478,61 @@ button.adm-btn:disabled { background: #e9ebe7; color: #55636a; border-color: tra
   .adm-hist-change-head { display: none; }
   .adm-hist-old::before { content: "Predtým: "; text-decoration: none; color: #94a3a6; }
   .adm-hist-new::before { content: "Teraz: "; color: #94a3a6; }
+}
+
+/* ---------- topbar: one line, the way out is always visible ---------- */
+@media (max-width: 1280px) {
+  .adm-today, .adm-topbar .is-repeated { display: none; }
+}
+
+/* ---------- reservations: one line while it fits the card, otherwise a small card ----------
+   The line with "Schváliť" needs about 860 px; the side menu takes a part of the window, so the card decides. */
+.adm-res-list { container: adm-res / inline-size; padding-top: .4rem; }
+.adm-res-table td { overflow-wrap: anywhere; }
+.adm-res-table .adm-res-time { width: 120px; }
+.adm-res-table .adm-res-time, .adm-res-table .adm-res-worker { white-space: nowrap; }
+.adm-res-table .adm-res-worker, .adm-res-table .adm-res-service { overflow-wrap: normal; }
+@container adm-res (max-width: 860px) {
+  .adm-res-table, .adm-res-table tbody { display: block; }
+  .adm-res-table tr {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .3rem .9rem; align-items: center; padding: .9rem 0;
+    grid-template-areas: "time time status" "client client action" "worker service action";
+  }
+  .adm-res-table tr + tr { border-top: 1px solid var(--a-line); }
+  .adm-res-table tr:last-child { padding-bottom: 0; }
+  .adm-res-table td { display: block; padding: 0; border: 0; }
+  .adm-res-table .adm-res-time { grid-area: time; width: auto; font-size: 1rem; }
+  .adm-res-table .adm-res-client { grid-area: client; }
+  .adm-res-table .adm-res-worker { grid-area: worker; }
+  .adm-res-table .adm-res-service { grid-area: service; }
+  .adm-res-table .adm-res-status { grid-area: status; display: flex; flex-direction: row-reverse; align-items: center; gap: .6rem; }
+  .adm-res-table .adm-td-actions { grid-area: action; display: flex; align-items: center; justify-content: flex-end; gap: .4rem; }
+}
+@container adm-res (max-width: 460px) {
+  .adm-res-table .adm-res-status { flex-direction: column; align-items: flex-end; gap: .2rem; }
+  .adm-res-table .is-waiting { grid-template-areas: "time time status" "client client client" "worker service service" "action action action"; }
+  .adm-res-table .is-waiting .adm-td-actions { margin-top: .4rem; }
+  .adm-res-table .is-waiting .adm-btn { flex: 1; }
+}
+
+/* ---------- fingers: everything to tap is at least 44 px; a mouse keeps the dense look ---------- */
+@media (pointer: coarse) {
+  .adm-btn, .adm-btn.is-sm, .adm-btn-group button, .adm-chip, .adm-nav-link, .adm-user, .adm-option, .adm-menu button, .adm-menu a,
+  .adm-select-btn, .adm-select.is-sm .adm-select-btn, .adm-date-wrap .adm-date, .adm-number, .adm-color-btn, .adm-icon-current,
+  .adm-mini-toggle, .adm-check, .adm-hist-toggle, .adm-hist-section-toggle,
+  .adm-root input[type=text], .adm-root input[type=email], .adm-root input[type=number], .adm-root input[type=password], .adm-root input[type=url],
+  .adm-root input[type=search], .adm-root input[type=tel], .adm-root select, .adm-root textarea,
+  .adm-modal input[type=text], .adm-modal input[type=email], .adm-modal input[type=number], .adm-modal input[type=tel], .adm-modal select, .adm-modal textarea,
+  .adm-media-body input { min-height: 44px !important; }
+  .adm-number input[type=text] { min-height: 0 !important; }
+  .adm-icon-btn, .adm-list-actions .adm-icon-btn, .adm-cal-head .adm-icon-btn { width: 44px; height: 44px; }
+  .adm-btn, .adm-btn-group button { min-width: 44px; }
+  .adm-root .adm-number-btn, .adm-modal .adm-number-btn, .adm-handle-btn { width: 44px; }
+  .adm-time-wrap .adm-time-icon { width: 40px; height: 44px; right: 0; }
+  .adm-handle-btn { min-height: 44px; }
+  a.adm-sub, .adm-detail-grid a { display: inline-flex; align-items: center; min-height: 44px; }
+  .adm-toggle { min-height: 44px; align-items: center; }
+  .adm-check-box { position: relative; }
+  .adm-check-box::after { content: ''; position: absolute; inset: -12px; }
+  .adm-chip { display: inline-flex; align-items: center; }
 }

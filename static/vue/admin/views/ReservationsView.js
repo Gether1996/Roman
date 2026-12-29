@@ -588,24 +588,24 @@ export const ReservationsView = defineComponent({
             <h2 style="text-transform:capitalize">{{ relativeDay(g.date) === 'Dnes' || relativeDay(g.date) === 'Zajtra' || relativeDay(g.date) === 'Včera' ? relativeDay(g.date) + ' · ' + weekday(g.date) + ' ' + fmtDate(g.date) : weekday(g.date) + ' ' + fmtDate(g.date) }}</h2>
             <span class="adm-badge">{{ g.items.length }}</span>
           </div>
-          <div class="adm-card-body" style="padding-top:.4rem">
-            <table class="adm-table adm-table-cards" style="border:0">
+          <div class="adm-card-body adm-res-list">
+            <table class="adm-table adm-res-table">
               <tbody>
-                <tr v-for="r in g.items" :key="r.id" class="is-clickable" :class="{ 'is-cancelled': r.status_key === 'cancelled' }" @click="openDetail(r)">
-                  <td class="adm-nowrap" style="width:110px"><span class="adm-strong">{{ r.time_from }}</span> <span class="adm-muted">– {{ r.time_to }}</span></td>
-                  <td>
+                <tr v-for="r in g.items" :key="r.id" class="is-clickable" :class="{ 'is-cancelled': r.status_key === 'cancelled', 'is-waiting': r.status_key === 'pending' }" @click="openDetail(r)">
+                  <td class="adm-res-time"><span class="adm-strong">{{ r.time_from }}</span> <span class="adm-muted">– {{ r.time_to }}</span></td>
+                  <td class="adm-res-client">
                     <span class="adm-strong">{{ r.name_surname }}</span>
                     <span class="adm-sub">{{ [r.phone_number, r.email].filter(Boolean).join(' · ') || 'bez kontaktu' }}</span>
                   </td>
-                  <td class="adm-nowrap"><span class="adm-dot" :style="{ background: workerColors[r.worker] }"></span> {{ r.worker }}</td>
-                  <td>{{ r.massage_name || '–' }}</td>
-                  <td>
+                  <td class="adm-res-worker"><span class="adm-dot" :style="{ background: workerColors[r.worker] }"></span> {{ r.worker }}</td>
+                  <td class="adm-res-service">{{ r.massage_name || '–' }}</td>
+                  <td class="adm-res-status">
                     <span class="adm-badge" :class="STATUS_META[r.status_key].cls">{{ STATUS_META[r.status_key].label }}</span>
                     <span v-if="r.special_request || r.personal_note" class="adm-sub" :title="[r.special_request, r.personal_note].filter(Boolean).join(' | ')"><i class="fa-regular fa-comment"></i> poznámka</span>
                   </td>
                   <td class="adm-td-actions" @click.stop>
                     <button v-if="r.status_key === 'pending'" class="adm-btn is-success is-sm" @click="approve(r)"><i class="fa-solid fa-check"></i> Schváliť</button>
-                    <button class="adm-icon-btn" title="Detail" @click="openDetail(r)"><i class="fa-solid fa-chevron-right"></i></button>
+                    <button class="adm-icon-btn" title="Detail" :aria-label="'Detail: ' + r.name_surname" @click="openDetail(r)"><i class="fa-solid fa-chevron-right"></i></button>
                   </td>
                 </tr>
               </tbody>

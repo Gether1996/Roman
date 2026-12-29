@@ -114,6 +114,9 @@ export const AdminLayout = defineComponent({
         .sort((a, b) => b.to.length - a.to.length)[0];
     });
 
+    // These sections have the same button in their own heading, see .is-repeated in admin.css
+    const repeatsNewReservation = computed(() => ['/sprava', '/sprava/rezervacie', '/sprava/kalendar'].includes(currentItem.value?.to));
+
     function isActive(item) {
       return currentItem.value === item;
     }
@@ -166,7 +169,7 @@ export const AdminLayout = defineComponent({
 
     const todayLabel = computed(() => relativeDay(todayISO()).replace(/^Dnes$/, `Dnes, ${todayISO().split('-').reverse().join('. ')}`));
 
-    return { store, ui, nav: ADMIN_NAV, isActive, currentItem, logout, setShowEnglish, todayLabel, refreshPending };
+    return { store, ui, nav: ADMIN_NAV, isActive, currentItem, repeatsNewReservation, logout, setShowEnglish, todayLabel, refreshPending };
   },
   template: `
     <div v-if="!store.isSuperuser" class="adm-root"><admin-login /></div>
@@ -207,11 +210,11 @@ export const AdminLayout = defineComponent({
               <span class="adm-toggle-track"><span class="adm-toggle-thumb"></span></span>
               <span>EN preklady</span>
             </label>
-            <router-link to="/sprava/rezervacie/nova" class="adm-btn is-primary is-sm"><i class="fa-solid fa-plus"></i><span class="hide-sm"> Nová rezervácia</span></router-link>
+            <router-link to="/sprava/rezervacie/nova" class="adm-btn is-primary is-sm" :class="{ 'is-repeated': repeatsNewReservation }" title="Nová rezervácia"><i class="fa-solid fa-plus"></i><span class="hide-sm"> Nová rezervácia</span></router-link>
             <router-link to="/" class="adm-btn is-soft is-sm adm-back-web" title="Späť na web">
               <i class="fa-solid fa-arrow-left"></i><span class="hide-sm"> Späť na web</span>
             </router-link>
-            <button class="adm-user" @click="logout" title="Odhlásiť sa">
+            <button class="adm-user" @click="logout" title="Odhlásiť sa" aria-label="Odhlásiť sa">
               <span class="adm-avatar">{{ (store.user.name || store.user.email || 'A').slice(0, 1).toUpperCase() }}</span>
               <i class="fa-solid fa-right-from-bracket"></i>
             </button>
