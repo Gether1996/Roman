@@ -292,8 +292,8 @@ DEFAULT_CONTENT = {
         'title': t('Rezervácia', 'Reservation'),
         'subtitle': t('Vyberte terapeuta, službu a termín.', 'Pick your therapist, service, and time.'),
         'notice': t('', ''),
-        'success_message': t('Ďakujeme! Rezervácia bola prijatá a čaká na potvrdenie. Potvrdenie vám príde e-mailom.',
-                             'Thank you! Your reservation was received and is awaiting confirmation. You will receive a confirmation e-mail.'),
+        'success_message': t('Ďakujeme! Termín ešte čaká na potvrdenie. E-mail o prijatí vám príde hneď, druhý po potvrdení termínu.',
+                             'Thank you! Your appointment is still awaiting confirmation. You will get an e-mail right away and a second one once we confirm it.'),
         'require_consent': True,
     },
 

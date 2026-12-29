@@ -2844,7 +2844,7 @@ a[x-apple-data-detectors] {
 
 /* ==========================================================================
    Booking (/reservation/): one step at a time, price bar / side summary.
-   Solid brand = chosen or the main action, soft brand = free, rest neutral.
+   Solid brand = chosen or the main action, soft brand = free day, white card = massage or time.
    ========================================================================== */
 
 /* body is its own scroll container because of overflow-x: hidden (html clips too);
@@ -2890,6 +2890,7 @@ p.stage-error { margin-top: 0; line-height: 1.5; font-weight: 600; }
 
 /* Step 1 */
 .worker-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+/* Everything that is picked from a list is the same white card; days are a calendar, so they are tinted instead. */
 .worker-card, .service-card, .day-button, .slot-button { transition: background .15s, border-color .15s, color .15s; }
 .worker-card {
   display: flex; align-items: center; gap: .75rem; min-height: 4.6rem; padding: .5rem .7rem; text-align: left;
@@ -2926,15 +2927,14 @@ p.stage-error { margin-top: 0; line-height: 1.5; font-weight: 600; }
 .day-button:disabled { opacity: .6; cursor: default; }
 .day-button.open { background: var(--brand-soft); color: var(--brand-deep); font-weight: 700; }
 .day-button.active { background: var(--brand); color: #fff; font-weight: 700; }
-.booking-times { scroll-margin: 1rem; }
 .booking-times h2 { margin: .8rem 0 .3rem; }
 .booking-times h2::first-letter { text-transform: uppercase; }
 .slot-group + .slot-group { margin-top: .8rem; }
 .slot-group h3 { margin: 0 0 .3rem; font-size: .85rem; color: var(--muted); }
 .slot-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; }
 .slot-button {
-  min-height: 2.75rem; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm);
-  background: var(--brand-soft); color: var(--brand-deep); font-weight: 700;
+  min-height: 2.75rem; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .85); color: var(--text); font-weight: 600;
 }
 @media (hover: hover) {
   .worker-card:not(:disabled):hover, .service-card:hover, .slot-button:hover { border-color: var(--brand); }
@@ -2951,55 +2951,69 @@ p.stage-error { margin-top: 0; line-height: 1.5; font-weight: 600; }
 .booking-summary dt { grid-column: 1; color: var(--muted); font-size: .82rem; font-weight: 600; }
 .booking-summary dd { grid-column: 1; margin: 0; line-height: 1.45; }
 .booking-summary dd strong, .booking-summary dd span { display: block; }
+.booking-summary dd .booking-nowrap { display: inline; white-space: nowrap; }
 .booking-summary dd strong::first-letter { text-transform: uppercase; }
 .booking-summary dd.booking-summary-email { font-weight: 700; overflow-wrap: anywhere; }
-.booking-summary dd.is-empty { color: var(--muted); }
 .booking-summary dd.booking-summary-edit { grid-column: 2; grid-row: 1 / span 2; }
 .booking-summary .booking-link { font-size: .92rem; }
 
 /* Step 3 */
 .booking-title + form { margin-top: 1.1rem; }
-.booking-panel > .booking-summary { margin-bottom: 1.1rem; border-block: 1px solid var(--line); }
+.booking-panel > .booking-summary { margin-bottom: 1.1rem; padding: .1rem 1rem; border-radius: var(--radius-sm); background: rgba(15, 126, 122, .07); }
+.booking .field { gap: .4rem; }
+.booking .field span small { font-size: .88rem; font-weight: 500; color: var(--muted); }
 .booking .field input, .booking .field textarea { min-height: 3rem; padding-block: .7rem; font-size: 1rem; border-radius: var(--radius-sm); }
 .booking .field input { cursor: text; }
 .booking .consent-check, .auth-card .consent-check { align-items: center; min-height: 2.75rem; margin: .3rem 0 .6rem; padding: .4rem 0; font-size: .92rem; }
 .booking .consent-check input, .auth-card .consent-check input { width: 1.5rem; height: 1.5rem; margin: 0; }
 .booking .consent-error { margin: -.3rem 0 .8rem; }
 .booking .form-error { margin: 0 0 .7rem; line-height: 1.45; }
-.booking .form-helper { font-size: .85rem; }
+.booking-promise { margin: 0; color: var(--muted); font-size: .92rem; line-height: 1.5; }
 .booking-field-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); column-gap: .8rem; }
 .booking-submit { min-height: 3rem; }
-form > .booking-submit { margin-top: 1rem; }
+form > .booking-submit { margin-top: 1rem; padding-inline: 2rem; }
 
-/* Bar with the price (up to 1023px) */
+/* Bar with the price (up to 1023px); always one row, a long name of the massage is shortened, never the price or the time */
 .booking-bar {
   position: sticky; bottom: 0; z-index: 30; padding: .6rem 0 calc(.6rem + env(safe-area-inset-bottom, 0px));
   background: #fffcf7; border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(29, 28, 25, .07);
 }
-.booking-bar > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; max-width: 62rem; }
-.booking-bar-text { flex: 1 1 11rem; min-width: 0; margin: 0; line-height: 1.4; }
-.booking-bar-text strong, .booking-bar-text span { display: block; }
-.booking-bar-text span { color: var(--muted); font-size: .92rem; }
-.booking-bar .form-error { flex-basis: 100%; margin: 0; }
-.booking-bar .btn { min-height: 2.9rem; padding-block: .6rem; }
+.booking-bar > div { display: flex; align-items: center; justify-content: space-between; gap: .3rem 1rem; }
+.booking-bar-text { flex: 1; min-width: 0; margin: 0; line-height: 1.4; }
+.booking-bar-text strong { display: flex; gap: .3em; white-space: nowrap; }
+.booking-bar-text strong span { overflow: hidden; text-overflow: ellipsis; }
+.booking-bar-text small { display: block; color: var(--muted); font-size: .92rem; }
+.booking-bar .btn { flex: none; min-height: 2.9rem; padding-block: .6rem; }
+.booking-bar .booking-bar-send { flex-direction: column; align-items: stretch; }
+.booking-bar .form-error { margin: 0; }
 
 /* After sending */
 .booking-done { max-width: 34rem; margin: 0 auto; padding: 1rem 0 2rem; text-align: center; }
-.booking-done > p { margin: 0 0 1rem; line-height: 1.6; }
+.booking-done > p { margin: 0 0 1rem; line-height: 1.6; text-wrap: balance; }
 .booking-done-icon {
   display: inline-flex; align-items: center; justify-content: center; width: 3.6rem; height: 3.6rem; margin-bottom: .9rem;
   border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 1.4rem;
 }
 .booking-done .booking-summary { margin: 1.2rem 0; border-block: 1px solid var(--line); text-align: left; }
-.booking-done .booking-done-place { display: flex; align-items: center; gap: .75rem; margin: 0; text-align: left; line-height: 1.4; }
-.booking-done-place i { flex: none; width: 1rem; text-align: center; color: var(--brand); }
-.booking-done-place span a { margin-left: .2rem; }
+.booking-done-contact { display: grid; gap: .6rem; text-align: left; line-height: 1.4; }
+.booking-done-contact p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; min-height: 2.75rem; margin: 0; padding-left: 1.9rem; position: relative; }
+.booking-done-contact i { position: absolute; left: 0; width: 1rem; text-align: center; color: var(--brand); }
 .booking-done-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .7rem; margin-top: 1.5rem; }
 
 @media (min-width: 1024px) {
-  .booking-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 2.5rem; align-items: start; }
+  .booking-layout.has-aside { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 2.5rem; align-items: start; }
+  /* Choice of the time: the calendar with the summary under it, the whole day next to them */
+  .booking-layout.has-times { grid-template: 'days times' auto 'aside times' 1fr / 22rem minmax(0, 1fr); gap: 1.5rem 2.5rem; }
+  .has-times .booking-panel { display: contents; }
+  .has-times .booking-days { grid-area: days; animation: booking-in .18s ease-out; }
+  .has-times .booking-times { grid-area: times; padding-bottom: 1.5rem; animation: booking-in .18s ease-out; }
+  .has-times .booking-times h2 { margin-top: .5rem; }
+  .has-times .booking-aside { grid-area: aside; position: static; }
+  /* Before the first choice there is no summary, so the massages use the free width: read down, not across */
+  .service-list { display: block; columns: 2; column-gap: .75rem; }
+  .service-list li { break-inside: avoid; padding-bottom: .5rem; }
   .booking-aside { position: sticky; top: 7rem; padding: 1.25rem; border-radius: var(--radius-lg); box-shadow: none; }
-  .booking-aside h2 { margin: 0 0 .4rem; font-size: 1.5rem; }
+  .booking-aside h2 { margin: 0 0 .2rem; font-size: 1.4rem; }
   .booking-aside .btn { margin-top: .8rem; }
   .booking-progress { margin-bottom: 1.5rem; }
 }
@@ -3007,11 +3021,24 @@ form > .booking-submit { margin-top: 1rem; }
 @media (max-width: 1023px) {
   /* The menu scrolls away with the page: small screens need the room */
   html.booking-open .app-nav-wrap { position: absolute; }
+  html.booking-focused .app-nav { box-shadow: none; }
   html.booking-active .app-main { padding-bottom: 0; }
   /* The cookie notice must not cover the services either, it waits at the end of the page */
   html.booking-open .cookie-banner { position: static; transform: none; margin: 0 auto 1rem; }
   .booking-step-2, .booking-step-3 { min-height: 100vh; min-height: 100svh; }
 }
+/* Days and times are for a finger; with a mouse the whole day fits on one screen */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .slot-button { min-height: 2.5rem; }
+  .slot-grid { gap: .35rem .4rem; }
+}
+/* Tablet: one calm column, not a stretched phone */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .booking .container-shell { max-width: 40rem; }
+  html.booking-focused .app-main { padding-top: 7rem; } /* the edge of the menu must not stay at the top */
+}
+/* Choosing the time and filling in the details without distractions; terms and phones are where they are needed */
+html.booking-focused .app-footer { display: none; }
 
 /* From the choice of a massage the cookie notice must not cover the price or the button */
 html.booking-active .cookie-banner { position: static; transform: none; margin: 0 auto 1rem; }
@@ -3019,17 +3046,23 @@ html.booking-active .cookie-banner { position: static; transform: none; margin: 
 @media (max-width: 560px) {
   .booking .container-shell { width: calc(100% - 2rem); }
   .booking-step-2 .booking-progress, .booking-step-3 .booking-progress { margin-bottom: .4rem; }
-  .booking-bar .stacked .btn { width: 100%; }
+  .booking-panel > .booking-summary dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .booking-panel > .booking-summary > div { position: relative; padding: .35rem 0; }
+  .booking-panel > .booking-summary dd, .booking-panel > .booking-summary dd.booking-summary-edit { grid-row: 1; }
+  .booking-step-3 .field { margin-bottom: .8rem; }
+  .booking-step-3 .booking-panel { padding-bottom: 1rem; }
 }
 @media (max-width: 374px) {
   /* Days stay wide enough for a finger */
   .day-grid { gap: 3px 2px; margin-inline: -.4rem; }
   .booking-progress { gap: .5rem; }
+  .booking-bar .btn { padding-inline: 1rem; }
+  .booking-bar-text small span { display: none; }
   .worker-card { gap: .5rem; padding-inline: .5rem; }
   .worker-card img { width: 48px; height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .booking-panel { animation: none; }
+  .booking-panel, .has-times .booking-days, .has-times .booking-times { animation: none; }
 }
 
 /* ==========================================================================

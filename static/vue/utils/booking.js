@@ -66,13 +66,16 @@ function part(iso, lang, options) {
 
 export const monthName = (iso, lang, style = 'long') => part(iso, lang, { month: style });
 
-/** 'štvrtok 31. 12. 2026' / 'Thursday 31 December 2026' */
-export function longDate(iso, lang) {
+/** 'štvrtok 31. 12.' / 'Thursday 31 December' */
+export function dayDate(iso, lang) {
   if (!iso) return '';
-  const [year, month, day] = iso.split('-').map(Number);
+  const [, month, day] = iso.split('-').map(Number);
   const weekday = part(iso, lang, { weekday: 'long' });
-  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang)} ${year}` : `${weekday} ${day}. ${month}. ${year}`;
+  return lang === 'en' ? `${weekday} ${day} ${monthName(iso, lang)}` : `${weekday} ${day}. ${month}.`;
 }
+
+/** 'štvrtok 31. 12. 2026' / 'Thursday 31 December 2026' */
+export const longDate = (iso, lang) => (iso ? `${dayDate(iso, lang)} ${iso.slice(0, 4)}` : '');
 
 /** '31. 12. 2026' / '31 Dec 2026' */
 export function plainDate(iso, lang) {

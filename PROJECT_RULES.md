@@ -153,14 +153,21 @@ TIME_ZONE = 'UTC'
    whole service is selected automatically and its times come from `POST /check_available_slots/`. Only starts where the whole
    service fits are shown: start `T` fits duration `D` when all of `T, T+15 … T+(D−30)` are in `available_slots`
    (`static/vue/utils/booking.js`, kept in sync with `POST /check_available_durations/<worker>/` by a test).
+   Days are tinted, times are white cards like the massages, the chosen one is always solid green. From 1024 px the calendar with the summary is on the left
+   and the whole day on the right. On smaller screens the page moves to the times after a day is chosen, only when they are not visible; never when the step opens.
 3. **Details** (`?krok=3`) – name, email, phone, optional note and consent, with a summary instead of a confirmation dialog.
+   Required fields have no asterisk (`aria-required` stays), the optional ones say "(nepovinné)". Right before the button the client reads which e-mails will come;
+   keep that text (`reservation.emailPromise`, `booking.success_message`) in line with section 11.
    The client's phone needs at least 9 digits (checked only in the form; the admin is not limited).
+   The button is in the bottom bar only up to 767 px, otherwise right under the form (at most 40rem wide).
 4. `POST /create_reservation/` creates the reservation with `active=False`, `status="Čaká sa schválenie"`.
    On `409 TIME_SLOT_TAKEN` the client returns to step 2 on the same day with fresh times; the filled details stay.
 5. Email notification is sent to the salon (`MAIN_EMAIL = 'salonaminask@gmail.com'`) with an approve link, and an e-mail to the client that the reservation was received and waits.
 6. The confirmation screen (`?krok=hotovo`) replaces step 3; the choices are cleared, so Back cannot send the booking again.
+   It survives a reload in the same tab (`booking_sent` in `sessionStorage`: therapist, massage, day and time, never the name, email or phone) and
+   is forgotten when a new reservation starts or the account changes.
 
-The step is in the address, personal data never.
+The step is in the address, personal data never. The summary shows only what is already chosen. The footer is hidden in steps 2 and 3, the cookie notice is not.
 
 The button under a therapist on the homepage opens step 1 with that therapist chosen (an older choice is dropped); with online booking off (`canBook` in `store.js`) a phone is shown instead.
 

@@ -4,9 +4,9 @@ const { useI18n } = VueI18n;
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
 import { phoneHref } from '../utils/formatters.js';
 import {
-  addDays, addMinutes, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
+  addDays, addMinutes, dayDate, daysBetween, groupStarts, longDate, mayFit, mondayOf, monthName, shortDate, startsFor, todayIso, weekdayNames,
 } from '../utils/booking.js';
-import { forgetChoice, recallChoice, rememberChoice } from '../utils/bookingChoice.js';
+import { forgetChoice, forgetSent, recallChoice, recallSent, rememberChoice, rememberSent } from '../utils/bookingChoice.js';
 import { lastChoice, useClientChoice } from '../utils/clients.js';
 import { ClientPicker } from '../components/ClientPicker.js';
 import { store, tr, section, canBook, phonesOf } from '../store.js';
@@ -20,14 +20,24 @@ const TERM_GONE = 'term-gone'; // the time restored after a reload is not free a
 const WEEKS_SHOWN = 4;
 const MAX_SEARCHED_DAYS = 5;
 const MIN_PHONE_DIGITS = 9;
+const TIMES_IN_VIEW = 190; // px: the heading of the day and at least two rows of times
 
 const isBookingPath = (path) => path.replace(/\/$/, '') === '/reservation';
 const stepLocation = (step) => ({ path: PATH, query: step === 1 ? {} : { krok: String(step) } });
 
-/** What the client is booking – side card, top of step 3 and the final screen. */
+function useMedia(query) {
+  const list = window.matchMedia(query);
+  const matches = ref(list.matches);
+  const update = (event) => { matches.value = event.matches; };
+  onMounted(() => list.addEventListener('change', update));
+  onBeforeUnmount(() => list.removeEventListener('change', update));
+  return matches;
+}
+
+/** What the client is booking – side card, top of step 3 and the final screen. Shows only what is already chosen. */
 const BookingSummary = defineComponent({
   name: 'BookingSummary',
-  props: { service: Object, worker: String, date: String, slot: String, email: String, client: String, editable: Boolean },
+  props: { service: Object, worker: String, date: String, slot: String, email: String, client: String, editable: Boolean, step: Number },
   emits: ['change'],
   setup() {
     const { t } = useI18n();
@@ -39,22 +49,20 @@ const BookingSummary = defineComponent({
         <dt>{{ t('client.label') }}</dt>
         <dd><strong>{{ client }}</strong></dd>
       </div>
-      <div>
+      <div v-if="service">
         <dt>{{ t('reservation.stepMassage') }}</dt>
-        <dd v-if="service">
-          <strong>{{ tr(service.name) }} · {{ service.price }}</strong>
+        <dd>
+          <strong>{{ tr(service.name) }}&nbsp;<span class="booking-nowrap">· {{ service.price }}</span></strong>
           <span>{{ worker }}</span>
         </dd>
-        <dd v-else class="is-empty">{{ worker || '–' }}</dd>
-        <dd v-if="editable && service" class="booking-summary-edit">
+        <dd v-if="editable && step !== 1" class="booking-summary-edit">
           <button type="button" class="booking-link" :aria-label="t('reservation.change') + ': ' + t('reservation.stepMassage')" @click="$emit('change', 1)">{{ t('reservation.change') }}</button>
         </dd>
       </div>
-      <div>
+      <div v-if="service && slot">
         <dt>{{ t('reservation.stepTerm') }}</dt>
-        <dd v-if="slot && service"><strong>{{ longDate(date, store.language) }}, {{ slot }}&nbsp;–&nbsp;{{ addMinutes(slot, service.duration) }}</strong></dd>
-        <dd v-else class="is-empty">–</dd>
-        <dd v-if="editable && slot" class="booking-summary-edit">
+        <dd><strong>{{ longDate(date, store.language) }}, <span class="booking-nowrap">{{ slot }} – {{ addMinutes(slot, service.duration) }}</span></strong></dd>
+        <dd v-if="editable && step !== 2" class="booking-summary-edit">
           <button type="button" class="booking-link" :aria-label="t('reservation.change') + ': ' + t('reservation.stepTerm')" @click="$emit('change', 2)">{{ t('reservation.change') }}</button>
         </dd>
       </div>
@@ -104,9 +112,9 @@ export const ReservationView = defineComponent({
     const canContinue = computed(() => step.value < reachable.value);
     const steps = computed(() => [t('reservation.stepMassage'), t('reservation.stepTerm'), t('reservation.stepDetails')]);
 
-    const wideQuery = window.matchMedia('(min-width: 1024px)');
-    const wide = ref(wideQuery.matches);
-    const onWideChange = (event) => { wide.value = event.matches; };
+    const wide = useMedia('(min-width: 1024px)'); // the summary has its own card
+    const phone = useMedia('(max-width: 767px)'); // the button of step 3 stays at the bottom of the screen
+    const showBar = computed(() => !wide.value && step.value !== DONE && !!selectedService.value && (step.value !== 3 || phone.value));
 
     /** The address decides about the step, so Back in the browser returns one step. */
     function syncStep() {
@@ -117,6 +125,7 @@ export const ReservationView = defineComponent({
         return;
       }
       result.value = null;
+      forgetSent(); // a new reservation has started
       const allowed = Math.min(Math.max(Math.trunc(Number(wanted)) || 1, 1), reachable.value);
       step.value = allowed;
       if (String(allowed) !== wanted) router.replace(stepLocation(allowed));
@@ -244,7 +253,13 @@ export const ReservationView = defineComponent({
       return response.available_slots || [];
     }
 
+    // The page must not shrink and jump while other times are being loaded.
+    const timesHeight = ref(0);
+    const timesBox = () => root.value?.querySelector('.booking-times');
+    watch(slotsLoading, (loading) => { if (!loading) timesHeight.value = 0; });
+
     function startSlotsRequest() {
+      timesHeight.value = timesBox()?.offsetHeight || 0;
       slotsRequest += 1;
       selectedSlot.value = '';
       daySlots.value = [];
@@ -277,9 +292,21 @@ export const ReservationView = defineComponent({
       return true;
     }
 
-    function pickDay(date) {
+    /** Small screens: after choosing a day its heading and times must be seen, otherwise nothing seems to happen. */
+    async function revealTimes() {
+      await nextTick();
+      if (wide.value || step.value !== 2 || !timesBox()) return;
+      const { top } = timesBox().getBoundingClientRect();
+      const bottom = root.value.querySelector('.booking-bar')?.getBoundingClientRect().top ?? window.innerHeight;
+      if (top < 0 || top + TIMES_IN_VIEW > bottom) window.scrollBy({ top: top - 8 }); // smooth unless less motion is wanted
+    }
+
+    async function pickDay(date) {
       conflict.value = null;
-      return loadDay(date);
+      const loaded = loadDay(date);
+      revealTimes();
+      await loaded;
+      if (selectedDate.value === date) revealTimes();
     }
 
     /** Choose the nearest day with room for the whole massage: first after the given day, then before it. */
@@ -322,11 +349,11 @@ export const ReservationView = defineComponent({
       await action;
       await nextTick();
       if (document.activeElement === document.body || !document.activeElement) {
-        root.value?.querySelector('.booking-times')?.focus({ preventScroll: true });
+        timesBox()?.focus({ preventScroll: true });
       }
     }
 
-    const findNextDay = () => { conflict.value = null; return keepFocus(findDay(selectedDate.value || searchedAfter)); };
+    const findNextDay = () => { conflict.value = null; return keepFocus(findDay(selectedDate.value || searchedAfter).then(revealTimes)); };
     const retryDays = () => keepFocus(loadDays());
     const retrySlots = () => keepFocus(selectedDate.value ? loadDay(selectedDate.value) : findDay(searchedAfter));
 
@@ -480,6 +507,7 @@ export const ReservationView = defineComponent({
         name: form.name_surname,
         email: form.email,
         admin: store.isSuperuser,
+        role: store.role,
       };
       let failure = null;
       try {
@@ -502,7 +530,10 @@ export const ReservationView = defineComponent({
         failure = error.data || {};
       }
       submitting.value = false;
-      if (!failure) forgetChoice();
+      if (!failure) {
+        forgetChoice();
+        rememberSent({ ...booked, service: booked.service.id });
+      }
       if (!root.value) return; // the client has left the page meanwhile
 
       if (!failure) {
@@ -589,6 +620,13 @@ export const ReservationView = defineComponent({
       }
     }
 
+    /** The final screen without the name and e-mail, those are not kept. */
+    function restoreSent() {
+      const sent = route.query.krok === DONE && recallSent();
+      const service = sent && section('services', []).find((item) => item.id === sent.service);
+      if (service) result.value = { ...sent, service, admin: store.isSuperuser };
+    }
+
     /** The time stays chosen while it is being checked; a failed check is left to the server when sending. */
     async function recheckTerm() {
       slotsRequest += 1;
@@ -615,7 +653,8 @@ export const ReservationView = defineComponent({
 
     // Without the content nothing can be checked, so the saved choice waits for the next load.
     if (store.content) {
-      restoreChoice();
+      restoreSent();
+      if (!result.value) restoreChoice();
       saveChoice();
     }
     watch([worker, selectedServiceId, selectedDate, selectedSlot, () => store.role], saveChoice);
@@ -626,6 +665,7 @@ export const ReservationView = defineComponent({
     const htmlClasses = document.documentElement.classList;
     const inProgress = computed(() => step.value !== 1 || !!selectedService.value);
     watch(inProgress, (value) => htmlClasses.toggle('booking-active', value), { immediate: true });
+    watch(step, (now) => htmlClasses.toggle('booking-focused', now === 2 || now === 3)); // without the footer
     watch(() => [route.path, route.query.krok], syncStep, { immediate: true });
 
     /** Every step starts at its top with the focus on its heading. */
@@ -640,24 +680,22 @@ export const ReservationView = defineComponent({
 
     onMounted(() => {
       htmlClasses.add('booking-open');
-      wideQuery.addEventListener('change', onWideChange);
       if (bookableTherapists.value.length === 1) pickWorker(bookableTherapists.value[0].key);
       loadBootstrap();
     });
 
     onBeforeUnmount(() => {
-      htmlClasses.remove('booking-open', 'booking-active');
-      wideQuery.removeEventListener('change', onWideChange);
+      htmlClasses.remove('booking-open', 'booking-active', 'booking-focused');
     });
 
     return {
-      t, locale, tr, store, root, wide, booking, contact, phonesOf, phoneHref, DONE,
+      t, locale, tr, store, root, wide, phone, showBar, booking, contact, phonesOf, phoneHref, DONE,
       step, steps, reachable, canContinue, goStep, result,
       therapists, bookableTherapists, currentTherapist, canBook, worker, pickWorker,
       services, selectedServiceId, selectedService, chooseService, passOf, activePass, openPass, closePass, keepFocusInPass,
       daysLoaded, daysLoading, daysError, retryDays, noTerm, calendarDays, calendarTitle, page, lastPage, weekdayNames,
-      selectedDate, pickDay, slotsLoading, slotsError, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
-      withMinutes, conflictText, longDate, shortDate, monthName,
+      selectedDate, pickDay, slotsLoading, slotsError, timesHeight, retrySlots, searchPaused, findNextDay, starts, startGroups, selectedSlot, pickSlot,
+      withMinutes, conflictText, dayDate, longDate, shortDate, monthName,
       form, noteOpen, openNote, consent, needsConsent, fieldErrors, clearFieldError, submitting, errorText, submitReservation,
       clients, clientsLoading, clientsFailed, loadBootstrap, client, clientQuery, contactOpen, contactShown,
       pickClient, newClient, editContact, clearClient, lastTimeText, repeatLast,
@@ -669,24 +707,23 @@ export const ReservationView = defineComponent({
 
         <!-- After sending -->
         <div v-if="step === DONE" class="booking-done">
-          <span class="booking-done-icon"><i class="fa-solid" :class="result.admin ? 'fa-check' : 'fa-hourglass-half'"></i></span>
+          <span class="booking-done-icon"><i class="fa-solid" :class="result.admin ? 'fa-check' : 'fa-paper-plane'" aria-hidden="true"></i></span>
           <h1 class="booking-title" tabindex="-1">{{ result.admin ? t('reservation.doneCreated') : t('reservation.donePending') }}</h1>
           <p v-if="!result.admin">{{ tr(booking.success_message) }}</p>
-          <p v-else>{{ result.name }}</p>
+          <p v-else-if="result.name">{{ result.name }}</p>
           <booking-summary :service="result.service" :worker="result.worker" :date="result.date" :slot="result.slot" :email="result.admin ? '' : result.email" />
-          <template v-if="!result.admin">
-            <p v-if="contact.address" class="booking-done-place">
-              <i class="fa-solid fa-location-dot"></i>
+          <div v-if="!result.admin" class="booking-done-contact">
+            <p v-if="contact.address">
+              <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
               <a v-if="contact.maps_url" :href="contact.maps_url" target="_blank" rel="noopener" class="booking-link">{{ contact.address }}<template v-if="contact.city">, {{ contact.city }}</template></a>
               <span v-else>{{ contact.address }}<template v-if="contact.city">, {{ contact.city }}</template></span>
             </p>
-            <p v-if="phonesOf(result.worker).length" class="booking-done-place">
-              <i class="fa-solid fa-phone"></i>
-              <span>{{ t('reservation.needChange') }}
-                <a v-for="phone in phonesOf(result.worker)" :key="phone.number" :href="phoneHref(phone.number)" class="booking-link">{{ phone.number }}</a>
-              </span>
+            <p v-if="phonesOf(result.worker).length">
+              <i class="fa-solid fa-phone" aria-hidden="true"></i>
+              <span>{{ t('reservation.needChange') }}</span>
+              <a v-for="item in phonesOf(result.worker)" :key="item.number" :href="phoneHref(item.number)" class="booking-link">{{ item.number }}</a>
             </p>
-          </template>
+          </div>
           <div class="booking-done-actions">
             <template v-if="result.admin">
               <router-link to="/reservation/" class="btn btn-primary-strong">{{ t('reservation.another') }}</router-link>
@@ -712,12 +749,12 @@ export const ReservationView = defineComponent({
             </ol>
           </nav>
 
-          <div class="booking-layout">
+          <div class="booking-layout" :class="{ 'has-aside': wide && selectedService, 'has-times': step === 2 && !daysError && !noTerm }">
             <!-- Step 1: therapist and massage -->
             <div v-if="step === 1" key="1" class="booking-panel">
               <header class="booking-intro">
                 <h1 class="booking-title" tabindex="-1">{{ tr(booking.title) || t('reservation.title') }}</h1>
-                <p>{{ tr(booking.subtitle) || t('reservation.subtitle') }}</p>
+                <p>{{ store.isSuperuser ? t('reservation.subtitleAdmin') : (tr(booking.subtitle) || t('reservation.subtitle')) }}</p>
               </header>
               <div v-if="tr(booking.notice)" class="booking-notice" role="status">
                 <i class="fa-solid fa-circle-info"></i>
@@ -754,7 +791,7 @@ export const ReservationView = defineComponent({
                 <i class="fa-solid fa-circle-info"></i> <span>{{ tr(currentTherapist.booking_note) }}</span>
               </p>
               <p v-if="!bookableTherapists.length" class="booking-calls">
-                <a v-for="phone in phonesOf('')" :key="phone.number" :href="phoneHref(phone.number)" class="btn btn-secondary-soft"><i class="fa-solid fa-phone"></i> {{ phone.label }} {{ phone.number }}</a>
+                <a v-for="item in phonesOf('')" :key="item.number" :href="phoneHref(item.number)" class="btn btn-secondary-soft"><i class="fa-solid fa-phone"></i> {{ item.label }} {{ item.number }}</a>
               </p>
 
               <template v-if="worker">
@@ -774,48 +811,52 @@ export const ReservationView = defineComponent({
 
             <!-- Step 2: day and time -->
             <div v-else-if="step === 2" key="2" class="booking-panel">
-              <h1 class="booking-title" tabindex="-1">{{ t('reservation.pickTerm') }}</h1>
-              <p v-if="conflictText" class="stage-error" role="alert">{{ conflictText }}</p>
+              <div class="booking-days">
+                <h1 class="booking-title" tabindex="-1">{{ t('reservation.pickTerm') }}</h1>
+                <p v-if="conflictText" class="stage-error" role="alert">{{ conflictText }}</p>
 
-              <div v-if="daysError" class="stage-error" role="alert">
-                <p>{{ t('reservation.loadFailed') }}</p>
-                <button type="button" class="btn btn-secondary-soft" @click="retryDays()">{{ t('reservation.retry') }}</button>
-              </div>
-              <div v-else-if="!daysLoaded" class="stage-loading booking-calendar-loading" role="status">
-                <span class="calendar-spinner"></span> {{ t('reservation.loadingDays') }}
-              </div>
-
-              <div v-else-if="noTerm" class="booking-empty booking-times" tabindex="-1" role="status">
-                <p>{{ withMinutes('reservation.noTerm') }}</p>
-                <div class="booking-calls">
-                  <a v-for="phone in phonesOf(worker)" :key="phone.number" :href="phoneHref(phone.number)" class="btn btn-primary-strong"><i class="fa-solid fa-phone"></i> {{ phone.number }}</a>
-                  <button type="button" class="btn btn-secondary-soft" @click="goStep(1)">{{ bookableTherapists.length > 1 ? t('reservation.otherWorker') : t('reservation.otherService') }}</button>
+                <div v-if="daysError" class="stage-error" role="alert">
+                  <p>{{ t('reservation.loadFailed') }}</p>
+                  <button type="button" class="btn btn-secondary-soft" @click="retryDays()">{{ t('reservation.retry') }}</button>
                 </div>
-              </div>
-
-              <template v-else>
-                <div class="day-head">
-                  <button type="button" :disabled="page === 0" :aria-label="t('reservation.prevWeeks')" @click="page -= 1"><i class="fa-solid fa-chevron-left"></i></button>
-                  <strong aria-live="polite">{{ calendarTitle }}</strong>
-                  <button type="button" :disabled="page >= lastPage" :aria-label="t('reservation.nextWeeks')" @click="page += 1"><i class="fa-solid fa-chevron-right"></i></button>
-                </div>
-                <div class="day-grid" role="group" :aria-label="t('reservation.pickDate')">
-                  <span v-for="name in weekdayNames(locale)" :key="name" class="day-name" aria-hidden="true">{{ name }}</span>
-                  <button
-                    v-for="day in calendarDays"
-                    :key="day.date"
-                    type="button"
-                    class="day-button"
-                    :class="{ open: day.open, active: day.date === selectedDate }"
-                    :disabled="!day.open && day.date !== selectedDate"
-                    :aria-pressed="day.date === selectedDate"
-                    :aria-label="longDate(day.date, locale)"
-                    @click="pickDay(day.date)"
-                  >{{ day.number }}<small v-if="day.number === 1">{{ monthName(day.date, locale, 'short') }}</small></button>
+                <div v-else-if="!daysLoaded" class="stage-loading booking-calendar-loading" role="status">
+                  <span class="calendar-spinner"></span> {{ t('reservation.loadingDays') }}
                 </div>
 
-                <div class="booking-times" tabindex="-1">
-                  <h2 v-if="selectedDate" aria-live="polite">{{ longDate(selectedDate, locale) }}</h2>
+                <template v-else-if="!noTerm">
+                  <div class="day-head">
+                    <button type="button" :disabled="page === 0" :aria-label="t('reservation.prevWeeks')" @click="page -= 1"><i class="fa-solid fa-chevron-left"></i></button>
+                    <strong aria-live="polite">{{ calendarTitle }}</strong>
+                    <button type="button" :disabled="page >= lastPage" :aria-label="t('reservation.nextWeeks')" @click="page += 1"><i class="fa-solid fa-chevron-right"></i></button>
+                  </div>
+                  <div class="day-grid" role="group" :aria-label="t('reservation.pickDate')">
+                    <span v-for="name in weekdayNames(locale)" :key="name" class="day-name" aria-hidden="true">{{ name }}</span>
+                    <button
+                      v-for="day in calendarDays"
+                      :key="day.date"
+                      type="button"
+                      class="day-button"
+                      :class="{ open: day.open, active: day.date === selectedDate }"
+                      :disabled="!day.open && day.date !== selectedDate"
+                      :aria-pressed="day.date === selectedDate"
+                      :aria-label="longDate(day.date, locale)"
+                      @click="pickDay(day.date)"
+                    >{{ day.number }}<small v-if="day.number === 1">{{ monthName(day.date, locale, 'short') }}</small></button>
+                  </div>
+                </template>
+              </div>
+
+              <template v-if="daysLoaded && !daysError">
+                <div v-if="noTerm" class="booking-empty booking-times" tabindex="-1" role="status">
+                  <p>{{ withMinutes('reservation.noTerm') }}</p>
+                  <div class="booking-calls">
+                    <a v-for="item in phonesOf(worker)" :key="item.number" :href="phoneHref(item.number)" class="btn btn-primary-strong"><i class="fa-solid fa-phone"></i> {{ item.number }}</a>
+                    <button type="button" class="btn btn-secondary-soft" @click="goStep(1)">{{ bookableTherapists.length > 1 ? t('reservation.otherWorker') : t('reservation.otherService') }}</button>
+                  </div>
+                </div>
+
+                <div v-else class="booking-times" tabindex="-1" :style="timesHeight ? { minHeight: timesHeight + 'px' } : null">
+                  <h2 v-if="selectedDate" aria-live="polite">{{ dayDate(selectedDate, locale) }}</h2>
                   <div v-if="slotsLoading" class="stage-loading" role="status">
                     <span class="calendar-spinner"></span> {{ selectedDate ? t('reservation.loadingSlots') : t('reservation.searchingDay') }}
                   </div>
@@ -857,7 +898,7 @@ export const ReservationView = defineComponent({
 
               <form id="booking-form" novalidate @submit.prevent="submitReservation()">
                 <label v-if="contactShown" class="field">
-                  <span>{{ t('reservation.nameSurname') }}*</span>
+                  <span>{{ t('reservation.nameSurname') }}</span>
                   <input id="booking-name" v-model.trim="form.name_surname" type="text" :autocomplete="store.isSuperuser ? 'off' : 'name'" aria-required="true"
                     :aria-invalid="!!fieldErrors.name_surname" aria-describedby="err-name" @input="clearFieldError('name_surname')" />
                   <small v-if="fieldErrors.name_surname" id="err-name" class="field-error">{{ fieldErrors.name_surname }}</small>
@@ -865,23 +906,23 @@ export const ReservationView = defineComponent({
 
                 <div v-if="contactShown" class="booking-field-pair">
                   <label class="field">
-                    <span>Email{{ store.isSuperuser ? '' : '*' }}</span>
+                    <span>{{ t('reservation.email') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
                     <input v-model.trim="form.email" type="email" :autocomplete="store.isSuperuser ? 'off' : 'email'" :aria-required="!store.isSuperuser"
                       :aria-invalid="!!fieldErrors.email" aria-describedby="err-email" @input="clearFieldError('email')" />
                     <small v-if="fieldErrors.email" id="err-email" class="field-error">{{ fieldErrors.email }}</small>
                   </label>
 
                   <label class="field">
-                    <span>{{ t('reservation.phone') }}{{ store.isSuperuser ? '' : '*' }}</span>
+                    <span>{{ t('reservation.phone') }} <small v-if="store.isSuperuser">{{ t('reservation.optional') }}</small></span>
                     <input v-model.trim="form.phone" type="tel" :autocomplete="store.isSuperuser ? 'off' : 'tel'" :aria-required="!store.isSuperuser"
                       :aria-invalid="!!fieldErrors.phone" aria-describedby="err-phone" @input="clearFieldError('phone')" />
                     <small v-if="fieldErrors.phone" id="err-phone" class="field-error">{{ fieldErrors.phone }}</small>
                   </label>
                 </div>
 
-                <button v-if="!noteOpen && !form.note" type="button" class="booking-link booking-note-toggle" aria-expanded="false" @click="openNote()">+ {{ t('reservation.addNote') }}</button>
+                <button v-if="!noteOpen && !form.note" type="button" class="booking-link booking-note-toggle" aria-expanded="false" @click="openNote()">+ {{ t('reservation.addNote') }} {{ t('reservation.optional') }}</button>
                 <label v-else class="field">
-                  <span>{{ t('reservation.note') }}</span>
+                  <span>{{ t('reservation.note') }} <small>{{ t('reservation.optional') }}</small></span>
                   <textarea id="booking-note" v-model.trim="form.note" rows="3"
                     :aria-invalid="!!fieldErrors.note" aria-describedby="err-note" @input="clearFieldError('note')"></textarea>
                   <small v-if="fieldErrors.note" id="err-note" class="field-error">{{ fieldErrors.note }}</small>
@@ -892,17 +933,17 @@ export const ReservationView = defineComponent({
                   <input type="checkbox" v-model="consent" aria-required="true" :aria-invalid="!!fieldErrors.consent" aria-describedby="err-consent" @change="clearFieldError('consent')" />
                   <span v-if="locale === 'en'">
                     I agree to the <router-link to="/obchodne-podmienky/" target="_blank">terms and booking conditions</router-link>
-                    and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.*
+                    and acknowledge the <router-link to="/ochrana-osobnych-udajov/" target="_blank">privacy policy</router-link>.
                   </span>
                   <span v-else>
                     Súhlasím s <router-link to="/obchodne-podmienky/" target="_blank">obchodnými a rezervačnými podmienkami</router-link>
-                    a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.*
+                    a beriem na vedomie <router-link to="/ochrana-osobnych-udajov/" target="_blank">spracovanie osobných údajov</router-link>.
                   </span>
                 </label>
                 <p v-if="fieldErrors.consent" id="err-consent" class="field-error consent-error">{{ fieldErrors.consent }}</p>
 
-                <p v-if="contactShown" class="form-helper">{{ t('reservation.formHint') }}</p>
-                <template v-if="wide">
+                <p v-if="!store.isSuperuser" class="booking-promise">{{ t('reservation.emailPromise') }}</p>
+                <template v-if="!phone">
                   <p v-if="errorText" class="form-error" role="alert">{{ errorText }}</p>
                   <button type="submit" class="btn btn-primary-strong booking-submit" :disabled="submitting">
                     {{ submitting ? t('reservation.sending') : (store.isSuperuser ? t('reservation.create') : t('reservation.send')) }}
@@ -911,28 +952,30 @@ export const ReservationView = defineComponent({
               </form>
             </div>
 
-            <aside v-if="wide" class="booking-aside glass-panel" :aria-label="t('reservation.summaryTitle')">
-              <h2>{{ t('reservation.summaryTitle') }}</h2>
-              <booking-summary :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" :client="client && step === 2 ? form.name_surname : ''" editable @change="goStep" />
+            <aside v-if="wide && selectedService" class="booking-aside glass-panel" aria-labelledby="booking-summary-title">
+              <h2 id="booking-summary-title">{{ store.isSuperuser ? t('reservation.title') : t('reservation.summaryTitle') }}</h2>
+              <booking-summary :service="selectedService" :worker="worker" :date="selectedDate" :slot="selectedSlot" :client="client && step === 2 ? form.name_surname : ''" :step="step" editable @change="goStep" />
               <button v-if="canContinue" type="button" class="btn btn-primary-strong wide-button" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
             </aside>
           </div>
         </template>
       </div>
 
-      <!-- Mobile and tablet: what is being booked, for how much, and the only main button -->
-      <div v-if="!wide && step !== DONE && selectedService" class="booking-bar">
-        <div class="container-shell" :class="{ stacked: step === 3 }">
-          <p v-if="step === 3 && errorText" class="form-error" role="alert">{{ errorText }}</p>
-          <p class="booking-bar-text">
-            <strong>{{ tr(selectedService.name) }} · {{ selectedService.price }}</strong>
-            <span v-if="selectedSlot">{{ worker }} · {{ shortDate(selectedDate, locale) }} {{ t('reservation.at') }} {{ selectedSlot }}</span>
-            <span v-else>{{ worker }} · {{ t('reservation.pickTermShort') }}</span>
-          </p>
-          <button v-if="step === 3" type="submit" form="booking-form" class="btn btn-primary-strong booking-submit" :disabled="submitting">
+      <!-- Mobile and tablet: what is being booked and for how much; in step 3 only the button, on a phone -->
+      <div v-if="showBar" class="booking-bar">
+        <div v-if="step === 3" class="container-shell booking-bar-send">
+          <p v-if="errorText" class="form-error" role="alert">{{ errorText }}</p>
+          <button type="submit" form="booking-form" class="btn btn-primary-strong booking-submit" :disabled="submitting">
             {{ submitting ? t('reservation.sending') : (store.isSuperuser ? t('reservation.create') : t('reservation.send')) }}
           </button>
-          <button v-else-if="canContinue" type="button" class="btn btn-primary-strong" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
+        </div>
+        <div v-else class="container-shell">
+          <p class="booking-bar-text">
+            <strong><span>{{ tr(selectedService.name) }}</span> · {{ selectedService.price }}</strong>
+            <small v-if="selectedSlot"><span>{{ worker }} · </span>{{ shortDate(selectedDate, locale) }} {{ t('reservation.at') }} {{ selectedSlot }}</small>
+            <small v-else>{{ worker }}<template v-if="!noTerm && !daysError"> · {{ t('reservation.pickTermShort') }}</template></small>
+          </p>
+          <button v-if="canContinue" type="button" class="btn btn-primary-strong" @click="goStep(step + 1)">{{ t('reservation.continue') }}</button>
         </div>
       </div>
     </section>
