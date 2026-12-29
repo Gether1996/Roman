@@ -73,6 +73,7 @@ urlpatterns = [
     path('api/admin/reservations/export/', admin_api.reservations_export),
     path('api/admin/reservations/<int:reservation_id>/', admin_api.reservation_detail),
     path('api/admin/reservations/<int:reservation_id>/update/', admin_api.reservation_update),
+    path('api/admin/reservations/<int:reservation_id>/no-show/', admin_api.reservation_no_show),
     path('api/admin/calendar/', admin_api.calendar_events),
     path('api/admin/content/', admin_api.content_all),
     path('api/admin/content/<str:section>/', admin_api.content_save),

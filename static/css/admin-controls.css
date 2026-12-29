@@ -88,6 +88,8 @@
 /* ---------- time ---------- */
 .adm-time-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .adm-time-wrap input.adm-time { width: 112px !important; min-width: 0 !important; padding-right: 2.2rem !important; font-variant-numeric: tabular-nums; }
+.adm-field > .adm-time-wrap { display: flex; } /* the whole width of the field, the icon stays inside */
+.adm-field > .adm-time-wrap input.adm-time { width: 100% !important; }
 .adm-time-icon { position: absolute; right: .35rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: #66757a; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; }
 .adm-time-icon:hover { background: #f1f5f4; color: #0f7e7a; }
 .adm-time-wrap.is-invalid input.adm-time { border-color: #b83b5e !important; box-shadow: 0 0 0 3px rgba(184, 59, 94, .15) !important; }

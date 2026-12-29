@@ -195,6 +195,7 @@ def prepare_reservation_data(reservation):
         'special_request': reservation.special_request if reservation.special_request else '',
         'personal_note': reservation.personal_note if reservation.personal_note else '',
         'cancellation_reason': reservation.cancellation_reason if reservation.cancellation_reason else '',
+        'is_past': reservation.datetime_to < datetime.now(),
     }
     return data
 
@@ -503,14 +504,14 @@ def create_reservation(request):
         # Save the client for the next time. Only the admin may change a saved contact: in the public form
         # anybody can use the name of a known client (another contact is then offered as a separate person).
         try:
-            save_client = AlreadyMadeReservation.objects.update_or_create if is_superuser else AlreadyMadeReservation.objects.get_or_create
-            save_client(
-                name_surname=name_surname,
-                defaults={
-                    'email': email if email else None,
-                    'phone_number': phone if phone else None,
-                }
-            )
+            if is_superuser:
+                from Roman.backend_funcs.clients import remember_client  # that module imports this one
+                remember_client(name_surname, email, phone)
+            else:
+                AlreadyMadeReservation.objects.get_or_create(
+                    name_surname=name_surname,
+                    defaults={'email': email if email else None, 'phone_number': phone if phone else None},
+                )
         except Exception as e:
             # Log but don't fail the reservation if AlreadyMadeReservation fails
             import logging
@@ -526,7 +527,7 @@ def create_reservation(request):
         return JsonResponse({
             'status': 'success',
             'reservation_id': str(new_reservation.id),
-            'client_email': client_email,  # sent / failed / none (no address) / limited
+            'client_email': client_email,  # sent / failed / none (no address) / past / limited
             'message_sk': 'Rezervácia bola úspešne vytvorená',
             'message_en': 'Reservation created successfully'
         })
@@ -979,6 +980,9 @@ def resend_confirmation(request):
 
     if (reservation.status or '').startswith('Zrušená') or not (reservation.active or reservation.status == 'Schválená'):
         return JsonResponse({'status': 'error', 'error_code': 'NOT_APPROVED', 'message_sk': 'Potvrdenie sa dá poslať len pri schválenej rezervácii.', 'message_en': 'The confirmation can only be sent for an approved reservation.'}, status=409)
+
+    if reservation.datetime_to < datetime.now():
+        return JsonResponse({'status': 'error', 'error_code': 'RESERVATION_PAST', 'message_sk': 'Táto rezervácia už prebehla, potvrdenie sa neposiela.', 'message_en': 'This reservation is over, no confirmation is sent.'}, status=409)
 
     if not reservation.email:
         return JsonResponse({'status': 'error', 'message_sk': 'Táto rezervácia nemá e-mailovú adresu.', 'message_en': 'This reservation has no e-mail address.'}, status=400)

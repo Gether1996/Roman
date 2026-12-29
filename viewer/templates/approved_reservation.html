@@ -11,6 +11,7 @@
     {% if just_approved %}
     {% if mail == 'sent' %}<p role="status">{% say 'Klientovi sme poslali potvrdenie' 'We have sent the confirmation to the client' %}{% if client %}{% say ' na' ':' %} {{ client.email }}{% endif %}.</p>
     {% elif mail == 'failed' %}<p class="notice bad" role="alert">{% say 'E-mail s potvrdením sa klientovi nepodarilo odoslať.' 'The e-mail with the confirmation could not be sent to the client.' %} {% if client.phone %}{% say 'Zavolajte mu, alebo ho pošlite znova v prehľade rezervácií.' 'Call them, or send it again in the reservations.' %}{% else %}{% say 'Pošlite ho znova v prehľade rezervácií.' 'Send it again in the reservations.' %}{% endif %}</p>
+    {% elif mail == 'past' %}<p role="status">{% say 'Termín už prebehol, klientovi sme nič neposlali.' 'The appointment is over, nothing was sent to the client.' %}</p>
     {% else %}<p class="notice" role="status">{% say 'Klient nemá e-mail, potvrdenie mu nepríde.' 'The client has no e-mail, so no confirmation will reach them.' %}{% if client.phone %} {% say 'Zavolajte mu.' 'Call them.' %}{% endif %}</p>{% endif %}
     {% endif %}
     <p class="date">{% say term.date term.date_en %}</p>
@@ -33,7 +34,7 @@
     <div class="more small">
       {% if client.note %}<p>{% say 'Poznámka klienta:' 'Note from the client:' %} {{ client.note }}</p>{% endif %}
       {% if client.reason %}<p>{% say 'Dôvod zrušenia:' 'Reason for cancelling:' %} {{ client.reason }}</p>{% endif %}
-      {% if not approved and not cancelled %}<p>{% if not has_email %}{% say 'Klient nemá e-mail, potvrdenie mu nepríde.' 'The client has no e-mail, so no confirmation will reach them.' %}{% elif client %}{% say 'Po schválení odíde potvrdenie na' 'After approving, the confirmation goes to' %} {{ client.email }}.{% else %}{% say 'Po schválení odíde klientovi potvrdenie.' 'After approving, the confirmation goes to the client.' %}{% endif %}</p>{% endif %}
+      {% if not approved and not cancelled %}<p>{% if past %}{% say 'Klientovi už žiadny e-mail neodíde.' 'No e-mail will be sent to the client any more.' %}{% elif not has_email %}{% say 'Klient nemá e-mail, potvrdenie mu nepríde.' 'The client has no e-mail, so no confirmation will reach them.' %}{% elif client %}{% say 'Po schválení odíde potvrdenie na' 'After approving, the confirmation goes to' %} {{ client.email }}.{% else %}{% say 'Po schválení odíde klientovi potvrdenie.' 'After approving, the confirmation goes to the client.' %}{% endif %}</p>{% endif %}
     </div>
     {% endif %}
 {% endblock %}

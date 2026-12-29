@@ -13,6 +13,10 @@ export async function tellResult(t, what, response, { phone, email }) {
     store.notify(t(`admin.${what}Sent`));
     return;
   }
+  if (response.client_email === 'past') { // it was over meanwhile, nothing is sent
+    store.notify(t(`admin.${what}Done`));
+    return;
+  }
   const failed = response.client_email === 'failed';
   await window.Swal.fire({
     icon: failed ? 'warning' : 'info',

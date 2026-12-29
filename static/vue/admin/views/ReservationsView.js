@@ -1,8 +1,9 @@
 const { defineComponent, ref, reactive, computed, watch, nextTick, onMounted } = Vue;
+const { useI18n } = VueI18n;
 
 import {
   api, ui, toast, toastApproved, toastEmailed, toastError, toastRefused, confirmDialog, promptDialog, errorMessage,
-  fmtDate, fmtDateTime, relativeDay, weekday, todayISO, addDaysISO, plural, formatPrice, minutesLabel, STATUS_META,
+  fmtDate, fmtDateTime, relativeDay, weekday, nowISO, shortDate, todayISO, addDaysISO, plural, formatPrice, minutesLabel, STATUS_META,
 } from '../ui.js';
 import { adminComponents } from '../components.js';
 import { loadContent, contentState } from '../useContent.js';
@@ -10,7 +11,8 @@ import { store } from '../../store.js';
 import { ClientPicker } from '../../components/ClientPicker.js';
 import { addMinutes, mayFit, startsFor } from '../../utils/booking.js';
 import { lastChoice, useClientChoice } from '../../utils/clients.js';
-import { escapeHtml } from '../../utils/formatters.js';
+import { escapeHtml, phoneHref } from '../../utils/formatters.js';
+import { weeksAfter } from '../../utils/nextVisit.js';
 import { LoadFailed } from '../../components/LoadFailed.js';
 import { HistoryEntry } from './HistoryView.js';
 
@@ -24,6 +26,7 @@ const ReservationDetail = defineComponent({
     const loading = ref(true);
     const reservation = ref(null);
     const history = ref([]);
+    const notes = ref([]); // from the last visits, the server chooses them
     const editing = ref(false);
     const saving = ref(false);
     const form = reactive({});
@@ -47,6 +50,7 @@ const ReservationDetail = defineComponent({
         const data = await api.get(`/api/admin/reservations/${props.id}/`);
         reservation.value = data.reservation;
         history.value = data.history || [];
+        notes.value = data.notes || [];
         loadChanges();
       } catch (error) {
         toastError(error, 'Rezerváciu sa nepodarilo načítať.');
@@ -77,6 +81,28 @@ const ReservationDetail = defineComponent({
     const moved = computed(() => editing.value && reservation.value && (
       form.date !== reservation.value.date || form.time_from !== reservation.value.time_from
       || Number(form.duration) !== reservation.value.duration || form.worker !== reservation.value.worker));
+    // Nobody gets an e-mail about what is over
+    const movedAhead = computed(() => moved.value && `${form.date}T${form.time_from}` > nowISO());
+
+    const over = computed(() => !!reservation.value?.is_past);
+    const isState = (key) => reservation.value?.status_key === key;
+    const canFollow = computed(() => isState('approved') || (over.value && isState('pending')));
+    const canMiss = computed(() => isState('approved') && reservation.value.start <= nowISO());
+    const missing = ref(false);
+
+    async function setNoShow(value) {
+      missing.value = true;
+      try {
+        reservation.value = (await api.post(`/api/admin/reservations/${props.id}/no-show/`, { value })).reservation;
+        toast(value ? '„Neprišiel“ je v internej poznámke, nabudúce to uvidíte.' : '„Neprišiel“ je z poznámky preč.');
+        loadChanges();
+        emit('changed');
+      } catch (error) {
+        toastError(error);
+      } finally {
+        missing.value = false;
+      }
+    }
 
     async function save(force = false) {
       saving.value = true;
@@ -99,7 +125,9 @@ const ReservationDetail = defineComponent({
 
     async function approve() {
       const r = reservation.value;
-      if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' }))) return;
+      if (over.value) {
+        if (!(await confirmDialog({ title: 'Označiť ako schválenú?', text: 'Termín už prebehol, klientovi nič neodíde.', confirm: 'Označiť' }))) return;
+      } else if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', text: r.email ? `Klientovi príde potvrdenie na ${r.email}.` : 'Rezervácia nemá e-mail, klient nedostane potvrdenie.', confirm: 'Schváliť' }))) return;
       try {
         toastApproved(await api.post('/approve_reservation/', { id: r.id }), r.phone_number);
       } catch (error) { toastRefused(error); }
@@ -109,14 +137,17 @@ const ReservationDetail = defineComponent({
 
     async function cancel() {
       const r = reservation.value;
-      const note = await promptDialog({
+      const past = over.value;
+      const note = await promptDialog(past ? {
+        title: 'Označiť ako zrušenú?', label: 'Dôvod (nepovinné). Termín už prebehol, klientovi e-mail neodíde.', confirm: 'Označiť', cancel: 'Späť', textarea: true, maxLength: 254,
+      } : {
         title: 'Zrušiť rezerváciu?',
         label: r.email ? 'Správa pre klienta – príde mu e-mailom (nepovinné)' : 'Dôvod zrušenia (nepovinné)',
         confirm: 'Zrušiť rezerváciu', cancel: 'Späť', textarea: true, maxLength: 254,
       });
       if (note === null) return;
       try {
-        toastEmailed('Rezervácia bola zrušená, termín je opäť voľný.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
+        toastEmailed(past ? 'Rezervácia je označená ako zrušená.' : 'Rezervácia bola zrušená, termín je opäť voľný.', await api.del('/deactivate_reservation_by_admin/', { id: r.id, note }), r.phone_number);
         await load();
         emit('changed');
       } catch (error) { toastError(error); }
@@ -162,7 +193,8 @@ const ReservationDetail = defineComponent({
     onMounted(load);
 
     return {
-      loading, reservation, history, editing, saving, form, conflicts, services, workerColors, moved, changes, changesOpen,
+      loading, reservation, history, notes, editing, saving, form, conflicts, services, workerColors, movedAhead, changes, changesOpen,
+      over, canFollow, canMiss, missing, setNoShow, phoneHref,
       startEdit, pickService, save, approve, cancel, remove, resend, editNote,
       fmtDate, fmtDateTime, relativeDay, weekday, minutesLabel, formatPrice, STATUS_META, durations: [30, 45, 60, 75, 90, 105, 120, 150, 180],
     };
@@ -176,21 +208,47 @@ const ReservationDetail = defineComponent({
             <span class="adm-badge" :class="STATUS_META[reservation.status_key].cls"><i class="fa-solid" :class="STATUS_META[reservation.status_key].icon"></i> {{ STATUS_META[reservation.status_key].label }}</span>
             <span v-if="reservation.is_past" class="adm-badge is-muted">Prebehla</span>
             <span v-if="reservation.has_account" class="adm-badge is-blue"><i class="fa-solid fa-user-check"></i> Registrovaný klient</span>
+            <template v-if="canMiss">
+              <span v-if="reservation.no_show" class="adm-badge is-missed"><i class="fa-solid fa-user-xmark"></i> Neprišiel</span>
+              <button type="button" class="adm-btn is-soft is-sm" :disabled="missing" @click="setNoShow(!reservation.no_show)">{{ reservation.no_show ? 'Vrátiť späť' : 'Neprišiel' }}</button>
+            </template>
           </div>
           <dl class="adm-detail-grid">
             <dt>Termín</dt><dd>{{ weekday(reservation.date) }} {{ fmtDate(reservation.date) }}, {{ reservation.time_from }} – {{ reservation.time_to }} <span class="adm-muted">({{ minutesLabel(reservation.duration) }})</span></dd>
             <dt>Terapeut</dt><dd><span class="adm-dot" :style="{ background: workerColors[reservation.worker] }"></span> {{ reservation.worker }}</dd>
             <dt>Služba</dt><dd>{{ reservation.massage_name || '–' }}</dd>
             <dt>Klient</dt><dd>{{ reservation.name_surname }}</dd>
-            <dt>Telefón</dt><dd><a v-if="reservation.phone_number" :href="'tel:' + reservation.phone_number">{{ reservation.phone_number }}</a><span v-else>–</span></dd>
+            <dt>Telefón</dt><dd><a v-if="reservation.phone_number" :href="phoneHref(reservation.phone_number)">{{ reservation.phone_number }}</a><span v-else>–</span></dd>
             <dt>E-mail</dt><dd><a v-if="reservation.email" :href="'mailto:' + reservation.email">{{ reservation.email }}</a><span v-else>–</span></dd>
+          </dl>
+
+          <section v-if="notes.length" class="adm-past-notes" aria-labelledby="adm-past-notes-title">
+            <h4 id="adm-past-notes-title">Z minulých návštev</h4>
+            <ul>
+              <li v-for="n in notes" :key="n.id">
+                <div class="adm-past-notes-head">
+                  <router-link :to="'/sprava/rezervacie/' + n.id" replace :aria-label="'Otvoriť rezerváciu ' + fmtDate(n.date)">{{ fmtDate(n.date) }}</router-link>
+                  <span v-if="n.name">{{ n.name }}</span>
+                  <span v-if="n.no_show" class="adm-badge is-missed">Neprišiel</span>
+                </div>
+                <p v-if="n.personal_note">{{ n.personal_note }}</p>
+                <p v-if="n.special_request" class="is-client"><span>Klient:</span> {{ n.special_request }}</p>
+              </li>
+            </ul>
+          </section>
+
+          <dl class="adm-detail-grid">
             <dt>Poznámka klienta</dt><dd>{{ reservation.special_request || '–' }}</dd>
-            <dt>Interná poznámka</dt><dd>{{ reservation.personal_note || '–' }} <button class="adm-icon-btn" title="Upraviť poznámku" @click="editNote"><i class="fa-solid fa-pen"></i></button></dd>
+            <dt>Interná poznámka</dt><dd>{{ reservation.personal_note || '–' }} <button class="adm-icon-btn" title="Upraviť poznámku" aria-label="Upraviť internú poznámku" @click="editNote"><i class="fa-solid fa-pen"></i></button></dd>
             <template v-if="reservation.cancellation_reason"><dt>Dôvod zrušenia</dt><dd>{{ reservation.cancellation_reason }}</dd></template>
             <dt>Vytvorená</dt><dd>{{ fmtDateTime(reservation.created_at) }}</dd>
             <template v-if="reservation.updated_at && reservation.updated_at !== reservation.created_at"><dt>Upravená</dt><dd>{{ fmtDateTime(reservation.updated_at) }}</dd></template>
             <template v-if="reservation.consent_at"><dt>Súhlas s podmienkami</dt><dd>{{ fmtDateTime(reservation.consent_at) }}</dd></template>
           </dl>
+          <p v-if="over && reservation.status_key !== 'cancelled'" class="adm-fix">Stav nie je správny?
+            <button v-if="reservation.status_key === 'pending'" type="button" @click="approve">Označiť ako schválenú</button>
+            <button type="button" @click="cancel">Označiť ako zrušenú</button>
+          </p>
 
           <template v-if="changes.length">
             <hr class="adm-divider" />
@@ -207,11 +265,13 @@ const ReservationDetail = defineComponent({
             <hr class="adm-divider" />
             <p class="adm-subtitle">Ďalšie rezervácie tohto klienta ({{ history.length }})</p>
             <div class="adm-rows">
-              <div v-for="h in history" :key="h.id" class="adm-row">
-                <div class="adm-row-time">{{ fmtDate(h.date) }}<small>{{ h.time_from }}</small></div>
-                <div class="adm-row-main"><span>{{ h.worker }} · {{ h.massage_name || 'Masáž' }}</span></div>
-                <span class="adm-badge" :class="STATUS_META[h.status_key].cls">{{ STATUS_META[h.status_key].label }}</span>
-              </div>
+              <router-link v-for="h in history" :key="h.id" :to="'/sprava/rezervacie/' + h.id" replace class="adm-row is-clickable adm-visit">
+                <span class="adm-row-time">{{ fmtDate(h.date) }}<small>{{ h.time_from }}</small></span>
+                <span class="adm-row-main"><strong v-if="!h.same_name">{{ h.name_surname }}</strong><span>{{ h.worker }} · {{ h.massage_name || 'Masáž' }}</span></span>
+                <span v-if="h.no_show" class="adm-badge is-missed">Neprišiel</span>
+                <span v-else class="adm-badge" :class="STATUS_META[h.status_key].cls">{{ STATUS_META[h.status_key].label }}</span>
+                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </router-link>
             </div>
           </template>
         </template>
@@ -253,7 +313,7 @@ const ReservationDetail = defineComponent({
             <a-field label="Poznámka klienta"><textarea v-model="form.special_request" rows="2" maxlength="200"></textarea></a-field>
             <a-field label="Interná poznámka"><textarea v-model="form.personal_note" rows="2" maxlength="200"></textarea></a-field>
           </div>
-          <a-toggle v-if="moved && form.email" v-model="form.notify" label="Poslať klientovi e-mail o zmene termínu" hint="E-mail obsahuje nový termín a pozvánku do kalendára." />
+          <a-toggle v-if="movedAhead && form.email" v-model="form.notify" label="Poslať klientovi e-mail o zmene termínu" hint="E-mail obsahuje nový termín a pozvánku do kalendára." />
         </template>
       </template>
 
@@ -261,10 +321,11 @@ const ReservationDetail = defineComponent({
         <template v-if="reservation && !editing">
           <button class="adm-btn is-ghost is-danger" @click="remove"><i class="fa-solid fa-trash"></i><span class="hide-sm"> Vymazať</span></button>
           <span style="flex:1"></span>
-          <button v-if="reservation.email && reservation.status_key === 'approved'" class="adm-btn is-soft" @click="resend" title="Znovu odoslať potvrdzovací e-mail"><i class="fa-solid fa-paper-plane"></i><span class="hide-sm"> Poslať potvrdenie</span></button>
-          <button v-if="reservation.status_key !== 'cancelled'" class="adm-btn is-soft is-danger" @click="cancel"><i class="fa-solid fa-ban"></i> Zrušiť</button>
+          <button v-if="reservation.email && reservation.status_key === 'approved' && !over" class="adm-btn is-soft" @click="resend" title="Znovu odoslať potvrdzovací e-mail"><i class="fa-solid fa-paper-plane"></i><span class="hide-sm"> Poslať potvrdenie</span></button>
+          <button v-if="reservation.status_key !== 'cancelled' && !over" class="adm-btn is-soft is-danger" @click="cancel"><i class="fa-solid fa-ban"></i> Zrušiť</button>
           <button class="adm-btn is-soft" @click="startEdit"><i class="fa-solid fa-pen"></i> Upraviť</button>
-          <button v-if="reservation.status_key === 'pending'" class="adm-btn is-primary" @click="approve"><i class="fa-solid fa-check"></i> Schváliť</button>
+          <button v-if="reservation.status_key === 'pending' && !over" class="adm-btn is-primary" @click="approve"><i class="fa-solid fa-check"></i> Schváliť</button>
+          <router-link v-if="canFollow" class="adm-btn is-primary" :to="{ path: '/sprava/rezervacie/nova', query: { po: reservation.id } }"><i class="fa-solid fa-calendar-plus"></i> Ďalší termín</router-link>
         </template>
         <template v-else-if="editing">
           <button class="adm-btn is-soft" @click="editing = false">Späť</button>
@@ -278,14 +339,17 @@ const ReservationDetail = defineComponent({
 /* ------------------------------------------------------------ new booking */
 const NewReservation = defineComponent({
   name: 'NewReservation',
-  components: { ...adminComponents, ClientPicker },
-  emits: ['close', 'created'],
+  components: { ...adminComponents, ClientPicker, LoadFailed },
+  emits: ['close', 'created', 'open'],
   setup(props, { emit }) {
+    const { t } = useI18n();
     const route = VueRouter.useRoute();
     const preset = route.query || {};
+    // "Ďalší termín": ?po=<number of the reservation>, never the name or contact in the address
+    const sourceId = /^\d+$/.test(preset.po || '') ? preset.po : '';
     const form = reactive({
       worker: ['Roman', 'Evka'].includes(preset.worker) ? preset.worker : 'Roman',
-      date: /^\d{4}-\d{2}-\d{2}$/.test(preset.date || '') ? preset.date : todayISO(),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(preset.date || '') ? preset.date : (sourceId ? '' : todayISO()),
       time: '', serviceId: '', massage_name: '', duration: 60,
       name_surname: '', email: '', phone: '', note: '',
     });
@@ -293,7 +357,7 @@ const NewReservation = defineComponent({
     const slotsLoading = ref(false);
     const slotsKnown = ref(false);
     const dayNote = ref('');
-    let dateChosen = !!preset.date;
+    let dateChosen = !!(preset.date || sourceId);
     let slotsRequest = 0;
     const saving = ref(false);
     const error = ref('');
@@ -322,6 +386,46 @@ const NewReservation = defineComponent({
       }
       clientsLoading.value = false;
     }
+
+    /* The next appointment after a visit: only the week is left to choose */
+    const source = ref(null);
+    const sourceFailed = ref(false);
+    const sourceLoading = ref(!!sourceId);
+    const savedContact = ref(null);
+    const serviceOpen = ref(!sourceId);
+    const retired = ref(''); // its service is not offered any more
+    const wantedTime = ref('');
+    const plan = computed(() => (source.value ? weeksAfter(source.value.date, todayISO()) : null));
+    const weekLabel = (n) => (n === 1 ? 'o týždeň' : `o ${n} týždne`);
+
+    async function loadSource() {
+      sourceLoading.value = true;
+      sourceFailed.value = false;
+      try {
+        const [data] = await Promise.all([api.get(`/api/admin/reservations/${sourceId}/`), loadContent()]);
+        const r = data.reservation;
+        const again = lastChoice({ last: { worker: r.worker, service: r.massage_name, duration: r.duration } }, contentState.content?.services || [], contentState.content?.therapists || []);
+        form.worker = r.worker;
+        if (again) pickService(again.service);
+        else { serviceOpen.value = true; retired.value = r.massage_name; }
+        pickClient(data.client);
+        savedContact.value = data.client.saved;
+        source.value = r;
+        wantedTime.value = r.time_from;
+        form.date = plan.value.usual; // the watcher loads its times and chooses the same one
+      } catch (e) {
+        sourceFailed.value = true;
+      }
+      sourceLoading.value = false;
+    }
+
+    function useSavedContact() {
+      form.email = savedContact.value.email || form.email;
+      form.phone = savedContact.value.phone || form.phone;
+      savedContact.value = null;
+    }
+    watch(client, (now) => { if (!now) savedContact.value = null; });
+    watch(() => form.time, (time) => { if (time) wantedTime.value = time; });
 
     async function repeatLast() {
       form.worker = lastTime.value.worker;
@@ -360,6 +464,7 @@ const NewReservation = defineComponent({
       slots.value = found;
       slotsKnown.value = known;
       slotsLoading.value = false;
+      if (source.value && !form.time && starts.value.includes(wantedTime.value)) form.time = wantedTime.value;
       nextDayWhenFull();
     }
 
@@ -425,9 +530,16 @@ const NewReservation = defineComponent({
           selectedDate: form.date, timeSlot: form.time, duration: Number(form.duration), massageName: form.massage_name,
           nameSurname: form.name_surname.trim(), email: form.email.trim(), phone: form.phone.trim(), worker: form.worker, note: form.note.trim(),
         });
-        if (data.client_email === 'failed') toast('Rezervácia je vytvorená, ale potvrdenie sa klientovi nepodarilo odoslať. Pošlite ho znova v detaile rezervácie.', 'error', 12000);
-        else toast(data.client_email === 'sent' ? 'Rezervácia bola vytvorená a klientovi bolo odoslané potvrdenie.' : 'Rezervácia bola vytvorená.');
         emit('created');
+        if (data.client_email === 'failed') {
+          toast('Rezervácia je vytvorená, ale potvrdenie sa klientovi nepodarilo odoslať. Pošlite ho znova tu v detaile alebo mu zavolajte.', 'error', 12000);
+          emit('open', data.reservation_id);
+          return;
+        }
+        const sent = data.client_email === 'sent';
+        const from = window.history.state?.back || '/sprava';
+        if (from.startsWith('/sprava')) toast(sent ? 'Rezervácia bola vytvorená a klientovi bolo odoslané potvrdenie.' : 'Rezervácia bola vytvorená.');
+        else store.notify(t(sent ? 'admin.createdSent' : 'admin.createdDone')); // back to a page in the language of the website
         emit('close');
       } catch (err) {
         error.value = errorMessage(err, 'Rezerváciu sa nepodarilo vytvoriť.');
@@ -447,6 +559,7 @@ const NewReservation = defineComponent({
     });
 
     onMounted(async () => {
+      if (sourceId) { loadSource(); return; }
       await loadContent().catch(() => null);
       loadSlots();
     });
@@ -456,40 +569,67 @@ const NewReservation = defineComponent({
       form, starts, slotsLoading, slotsKnown, dayNote, outsideFree, findDay, setDate, services, saving, error, timeEnd, pickService, submit,
       clients, clientsLoading, clientsFailed, clientError, loadClients, client, clientQuery, contactOpen, pickClient, newClient, editContact, clearClient,
       lastTimeText, repeated, repeatLast,
+      sourceId, source, sourceFailed, sourceLoading, loadSource, savedContact, useSavedContact, serviceOpen, retired, wantedTime, plan, weekLabel, shortDate, weekday,
       minutesLabel, fmtDate, relativeDay, todayISO, durations: [30, 45, 60, 90, 120],
     };
   },
   template: `
-    <a-modal title="Nová rezervácia" wide @close="$emit('close')">
+    <a-modal :title="sourceId ? 'Ďalší termín' : 'Nová rezervácia'" wide @close="$emit('close')">
+      <load-failed v-if="sourceFailed" skin="panel" :busy="sourceLoading" @retry="loadSource" />
+      <div v-else-if="sourceLoading" class="adm-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>
+      <template v-else>
       <client-picker
-        id="adm-client" v-model:query="clientQuery" class="adm-client" lang="sk" autofocus
+        id="adm-client" v-model:query="clientQuery" class="adm-client" lang="sk" :autofocus="!sourceId"
         :clients="clients" :loading="clientsLoading" :failed="clientsFailed" :client="client" :contact="form"
-        :repeat="lastTimeText" :repeated="repeated" :error="clientError" editable :editing="contactOpen"
+        :repeat="source ? '' : lastTimeText" :repeated="repeated" :error="clientError" editable :editing="contactOpen"
         @pick="pickClient" @create="newClient" @clear="clearClient" @edit="editContact" @repeat="repeatLast" @retry="loadClients"
       />
+      <p v-if="savedContact && client" class="adm-alert is-info adm-saved-contact">
+        <span>V klientoch je pod týmto menom uložený iný kontakt: <b>{{ [savedContact.phone, savedContact.email].filter(Boolean).join(', ') }}</b></span>
+        <button type="button" class="adm-btn is-soft is-sm" @click="useSavedContact">Použiť uložený</button>
+      </p>
       <div v-if="contactOpen" class="adm-grid-3">
         <a-field label="Meno a priezvisko" required><input id="adm-client-name" v-model="form.name_surname" type="text" maxlength="150" autocomplete="off" /></a-field>
         <a-field label="Telefón"><input v-model.trim="form.phone" type="tel" maxlength="20" autocomplete="off" /></a-field>
         <a-field label="E-mail" hint="Ak ho vyplníte, klientovi príde potvrdenie."><input v-model.trim="form.email" type="email" maxlength="254" autocomplete="off" /></a-field>
       </div>
-      <hr class="adm-divider" />
+      <template v-if="source">
+        <p v-if="!serviceOpen" class="adm-next-what"><strong>{{ form.massage_name }} · {{ form.worker }}</strong>
+          <button type="button" class="client-link" aria-label="Zmeniť službu alebo terapeuta" @click="serviceOpen = true">Zmeniť</button></p>
+        <div class="adm-next" role="group" aria-labelledby="adm-next-title">
+          <span id="adm-next-title" class="adm-label">Kedy</span>
+          <div class="adm-next-weeks">
+            <button v-for="w in plan.weeks" :key="w.weeks" type="button" :class="{ active: form.date === w.date }" :aria-pressed="form.date === w.date" @click="setDate(w.date)">
+              <strong>{{ weekLabel(w.weeks) }}</strong><small>{{ shortDate(w.date, 'sk') }}</small>
+            </button>
+          </div>
+          <small class="adm-hint">{{ plan.moved ? 'Návšteva bola ' + fmtDate(source.date) + ', týždne sa rátajú od ' + fmtDate(plan.from) + '.' : 'Rátané od návštevy ' + fmtDate(source.date) + ' o ' + source.time_from + '.' }}</small>
+        </div>
+      </template>
+      <hr v-else class="adm-divider" />
 
       <div class="adm-grid-2">
-        <a-field label="Terapeut">
+        <a-field v-if="serviceOpen" label="Terapeut">
           <div class="adm-btn-group">
             <button v-for="w in ['Roman', 'Evka']" :key="w" type="button" :class="{ active: form.worker === w }" @click="form.worker = w">{{ w }}</button>
           </div>
         </a-field>
-        <a-field label="Dátum" :hint="relativeDay(form.date)"><date-input :model-value="form.date" @update:model-value="setDate" :min="todayISO()" /></a-field>
+        <a-field label="Dátum" :hint="source ? '' : relativeDay(form.date)"><date-input :model-value="form.date" @update:model-value="setDate" :min="todayISO()" /></a-field>
       </div>
 
-      <a-field label="Služba" required>
+      <a-field v-if="serviceOpen" label="Služba" required :hint="retired && !form.massage_name ? '„' + retired + '“ už nie je v ponuke, vyberte inú službu.' : ''">
         <div class="adm-chip-row">
           <button v-for="s in services" :key="s.id" type="button" class="adm-chip" :class="{ active: form.serviceId === s.id }" @click="pickService(s)">
             {{ s.name.sk || s.backend_name }} · {{ s.price }}
           </button>
         </div>
       </a-field>
+
+      <p v-if="source && !slotsLoading && slotsKnown && !outsideFree" class="adm-alert adm-next-state" :class="form.time ? 'is-success' : 'is-warning'" role="status">
+        <i class="fa-solid" :class="form.time ? 'fa-circle-check' : 'fa-triangle-exclamation'"></i>
+        <span v-if="form.time"><b>{{ weekday(form.date) }} {{ fmtDate(form.date) }} o {{ form.time }}</b> je voľné.</span>
+        <span v-else><b>{{ weekday(form.date) }} {{ fmtDate(form.date) }} o {{ wantedTime }}</b> nie je voľné. {{ starts.length ? 'Vyberte iný čas alebo týždeň.' : 'Vyberte iný týždeň.' }}</span>
+      </p>
 
       <a-field label="Začiatok" class="adm-times" required :hint="form.time && timeEnd ? 'Koniec o ' + timeEnd + ' (' + minutesLabel(form.duration) + ')' : 'Vyberte voľný čas alebo zadajte vlastný.'">
         <div v-if="slotsLoading" class="adm-muted adm-small"><i class="fa-solid fa-spinner fa-spin"></i> Hľadám voľné časy…</div>
@@ -511,11 +651,12 @@ const NewReservation = defineComponent({
       </a-field>
 
       <a-field label="Interná poznámka"><textarea v-model="form.note" rows="2" maxlength="200"></textarea></a-field>
-      <p v-if="error" class="adm-alert is-error"><i class="fa-solid fa-circle-exclamation"></i> {{ error }}</p>
+      <p v-if="error" class="adm-alert is-error" role="alert"><i class="fa-solid fa-circle-exclamation"></i> {{ error }}</p>
+      </template>
 
       <template #footer>
         <button class="adm-btn is-soft" @click="$emit('close')">Zrušiť</button>
-        <button class="adm-btn is-primary" :disabled="saving" @click="submit">
+        <button class="adm-btn is-primary" :disabled="saving || sourceLoading || sourceFailed" @click="submit">
           <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-check'"></i> Vytvoriť rezerváciu
         </button>
       </template>
@@ -617,9 +758,10 @@ export const ReservationsView = defineComponent({
     /** Back where the reservation was opened: the dashboard, a calendar or /all_reservations/. */
     function closeModal() {
       const from = window.history.state?.back;
-      if (from && !from.startsWith('/sprava/rezervacie')) router.back();
-      else router.push({ path: '/sprava/rezervacie', query: route.query });
+      if (from && (creating.value || !from.startsWith('/sprava/rezervacie'))) router.back();
+      else router.push({ path: '/sprava/rezervacie', query: creating.value ? {} : route.query });
     }
+    const openCreated = (id) => router.replace(`/sprava/rezervacie/${id}`);
 
     async function approve(r) {
       if (!(await confirmDialog({ title: 'Schváliť rezerváciu?', html: `<b>${escapeHtml(r.name_surname)}</b><br>${relativeDay(r.date)}, ${r.time_from}–${r.time_to}`, confirm: 'Schváliť' }))) return;
@@ -647,7 +789,7 @@ export const ReservationsView = defineComponent({
     return {
       statusOptions,
       loading, failed, rows, meta, filters, groups, detailId, creating, workerColors, hasFilters,
-      load, setWhen, quickRange, clearFilters, exportCsv, openDetail, closeModal, approve,
+      load, setWhen, quickRange, clearFilters, exportCsv, openDetail, closeModal, openCreated, route, approve,
       fmtDate, relativeDay, weekday, plural, formatPrice, STATUS_META, todayISO,
     };
   },
@@ -691,7 +833,7 @@ export const ReservationsView = defineComponent({
           <div class="adm-card-body adm-res-list">
             <table class="adm-table adm-res-table">
               <tbody>
-                <tr v-for="r in g.items" :key="r.id" class="is-clickable" :class="{ 'is-cancelled': r.status_key === 'cancelled', 'is-waiting': r.status_key === 'pending' }" @click="openDetail(r)">
+                <tr v-for="r in g.items" :key="r.id" class="is-clickable" :class="{ 'is-cancelled': r.status_key === 'cancelled', 'is-waiting': r.status_key === 'pending' && !r.is_past }" @click="openDetail(r)">
                   <td class="adm-res-time"><span class="adm-strong">{{ r.time_from }}</span> <span class="adm-muted">– {{ r.time_to }}</span></td>
                   <td class="adm-res-client">
                     <span class="adm-strong">{{ r.name_surname }}</span>
@@ -701,10 +843,11 @@ export const ReservationsView = defineComponent({
                   <td class="adm-res-service">{{ r.massage_name || '–' }}</td>
                   <td class="adm-res-status">
                     <span class="adm-badge" :class="STATUS_META[r.status_key].cls">{{ STATUS_META[r.status_key].label }}</span>
+                    <span v-if="r.no_show" class="adm-badge is-missed">Neprišiel</span>
                     <span v-if="r.special_request || r.personal_note" class="adm-sub" :title="[r.special_request, r.personal_note].filter(Boolean).join(' | ')"><i class="fa-regular fa-comment"></i> poznámka</span>
                   </td>
                   <td class="adm-td-actions" @click.stop>
-                    <button v-if="r.status_key === 'pending'" class="adm-btn is-success is-sm" @click="approve(r)"><i class="fa-solid fa-check"></i> Schváliť</button>
+                    <button v-if="r.status_key === 'pending' && !r.is_past" class="adm-btn is-success is-sm" @click="approve(r)"><i class="fa-solid fa-check"></i> Schváliť</button>
                     <button class="adm-icon-btn" title="Detail" :aria-label="'Detail: ' + r.name_surname" @click="openDetail(r)"><i class="fa-solid fa-chevron-right"></i></button>
                   </td>
                 </tr>
@@ -724,7 +867,7 @@ export const ReservationsView = defineComponent({
       </template>
 
       <reservation-detail v-if="detailId" :key="detailId" :id="detailId" @close="closeModal" @changed="load(meta.page)" />
-      <new-reservation v-if="creating" @close="closeModal" @created="load(1)" />
+      <new-reservation v-if="creating" :key="route.fullPath" @close="closeModal" @created="load(1)" @open="openCreated" />
     </div>
   `,
 });

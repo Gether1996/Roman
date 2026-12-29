@@ -92,7 +92,9 @@ Represents a day or time range when a worker is unavailable.
 Saved clients the admin picks from when creating a reservation.
 - `name_surname` (unique), `email`, `phone_number`
 - A public booking only adds a new name (`get_or_create`) and never changes a saved contact: the form is public, so anybody can use the name of a known client.
-  Only the admin's booking (`update_or_create`) or `/sprava/klienti` changes it.
+  Only the admin's booking, his edit of a reservation (both `remember_client()` in `clients.py`) or `/sprava/klienti` changes it.
+- `remember_client()` changes a saved contact only when the phone or e-mail is the same, or when nothing is saved yet; an empty field never erases a known one.
+  Otherwise it is somebody else of the same name: the saved one stays and the other is offered from the reservation.
 
 ### `Review`
 Client reviews per worker.
@@ -218,6 +220,21 @@ Both places choose the client with `static/vue/components/ClientPicker.js` (sear
 - Never put the name, phone or e-mail in the address or in the storage of the browser.
 - `/sprava/` offers only the starts where the whole service fits; when today is full and nobody has chosen a day, it moves to the nearest free one. Any other time can be still typed.
 
+### Next appointment, notes and "Neprišiel" (superuser only):
+- "Ďalší termín" (approved or past, not cancelled) opens "Nová rezervácia" as `/sprava/rezervacie/nova?po=<id>`. **Only the number is in the address**, the client, therapist and service come from
+  `GET /api/admin/reservations/<id>/` (`client`, `notes`, `history`). The weeks are in `utils/nextVisit.js`: 1 to 4 from the visit, 2 chosen, never the past; an older visit counts from the last such day.
+  The same time is chosen when it is free, otherwise the window says so and shows the free ones; it never moves to another day by itself. From an open detail it is 2 taps, keep it at most 3.
+  `/all_reservations/` and the calendar on the website only link there, the window exists once.
+- `client.saved` = the saved contact says something else; the admin decides, nothing is replaced by itself.
+- "Z minulých návštev" (`past_notes()`): the last 3 visits with a note, from reservations of the same phone or e-mail (a name alone only when neither has a contact); another name on it is shown.
+- **Notes may be about health**: never in an address, a log, the change history of "Neprišiel", an e-mail or an answer for anybody but a superuser (tests `ClientKnowledgeTests`).
+- "Neprišiel" = `POST /api/admin/reservations/<id>/no-show/` (`value` true / false): only the word at the start of `personal_note`, the rest stays, the state does not change, no e-mail, no migration.
+  Only for an approved one that has started (409); over 200 characters → 400 `NOTE_TOO_LONG`, nothing is cut.
+
+### What is over
+- No approving, cancelling or sending again in `/all_reservations/`, the detail and both calendars. A wrong state is corrected in the detail ("Stav nie je správny?").
+- `email_client()` sends nothing to a client about a past term and returns `past`, whichever way it was changed.
+
 ### Approval:
 - Via email link: `/approve_reservation_mail/<id>/?t=<signed token>` (no auth required — link-based), page `approved_reservation.html`.
   **Opening it (GET, HEAD) changes nothing**, mail scanners open links too; only the button (POST with the CSRF token) approves, and the page never sends the form by itself.
@@ -317,7 +334,7 @@ Hours stored as `HH:MM` strings.
 - Phones, address, map and e-mail come from the content section `contact`, never hardcode them.
 - Text from people is escaped in HTML, one line in the subject (name at most 40 characters); links are only http(s), tel and mailto. The internal note never gets in.
 - A failure of a template or of the sending never breaks saving, approving or cancelling: only the kind, the reservation id and the type of the error are logged, never the content or the signed link.
-- When somebody has to know how it ended, use `email_client(kind, reservation)`: `sent`, `failed` or `none` (no address). `create_reservation`, `approve_reservation`, `deactivate_reservation_by_admin`
+- When somebody has to know how it ended, use `email_client(kind, reservation)`: `sent`, `failed`, `none` (no address) or `past` (the term is over, nothing was sent). `create_reservation`, `approve_reservation`, `deactivate_reservation_by_admin`
   and `/api/admin/reservations/<id>/update/` (empty when nobody asked for an e-mail) return it as `client_email`; never tell anybody an e-mail was sent without it.
 - `received` goes to one address (letter case aside) at most 5 times in 24 hours, counted from `Reservation.created_at` without the admin's bookings (`limited`).
   The limit never stops the reservation, the e-mail for the salon or a confirmation, and the client sees no error.
@@ -469,7 +486,7 @@ Both admin calendars share `static/vue/utils/calendar.js` (`/calendar_view_admin
 - Config values are always read from the DB via `load_config()` at the start of the function, a new parser every time.
 - **Requests run in parallel** (gunicorn: 2 processes × 4 threads). Never keep anything that changes in a module-level variable: no parser, no language, no data of a request (tests `ParallelRequestsTests`).
   Between a check and a write another request may do the same: after storing, `create_reservation` looks once more for an earlier reservation of that time and gives up its own (409).
-- `AlreadyMadeReservation` (keyed by `name_surname`): the admin uses `update_or_create`, a public booking `get_or_create` (section 5).
+- `AlreadyMadeReservation` (keyed by `name_surname`): the admin uses `remember_client()`, a public booking `get_or_create` (section 5), never `update_or_create`.
 - Reviews: `worker` field is stored **lowercase** (`"roman"` / `"evka"`); `Reservation.worker` is **capitalized** (`"Roman"` / `"Evka"`).
 
 ---

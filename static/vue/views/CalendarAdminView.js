@@ -102,6 +102,7 @@ export const CalendarAdminView = defineComponent({
       const day = longDate(event.startStr.slice(0, 10), locale.value);
       const row = (icon, html) => `<li><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${html}</span></li>`;
       const describe = `${event.title}, ${day} ${event.startStr.slice(11, 16)} – ${event.endStr.slice(11, 16)}`;
+      const link = (to, key) => `<a href="${to}" data-to>${t(key)}</a>`;
       const result = await window.Swal.fire({
         titleText: event.title,
         html: `<ul class="cal-detail">${[
@@ -109,7 +110,8 @@ export const CalendarAdminView = defineComponent({
           row('fa-user', escapeHtml(worker)),
           phoneNumber ? row('fa-phone', `<a href="${phoneHref(phoneNumber)}">${escapeHtml(phoneNumber)}</a>`) : '',
           email ? row('fa-envelope', `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>`) : '',
-          row(past ? 'fa-arrow-right' : 'fa-pen', `<a href="/sprava/rezervacie/${Number(event.id)}" data-edit>${t(past ? 'admin.openDetail' : 'admin.editReservation')}</a>`),
+          row(past ? 'fa-arrow-right' : 'fa-pen', link(`/sprava/rezervacie/${Number(event.id)}`, past ? 'admin.openDetail' : 'admin.editReservation')),
+          past || !pending ? row('fa-calendar-plus', link(`/sprava/rezervacie/nova?po=${Number(event.id)}`, 'admin.nextTerm')) : '',
         ].join('')}</ul><span class="res-status-badge ${pending ? 'status-pending' : 'status-ok'}">${t(pending ? 'admin.pending' : 'admin.approved')}</span>${past ? ` <span class="res-status-badge status-past">${t('admin.over')}</span>` : ''}`,
         showConfirmButton: pending && !past,
         confirmButtonText: t('admin.approve'),
@@ -120,11 +122,11 @@ export const CalendarAdminView = defineComponent({
         showCancelButton: true,
         cancelButtonText: t('common.close'),
         cancelButtonColor: '#5b686c',
-        didOpen: (popup) => popup.querySelector('[data-edit]').addEventListener('click', (click) => {
+        didOpen: (popup) => popup.querySelectorAll('[data-to]').forEach((anchor) => anchor.addEventListener('click', (click) => {
           click.preventDefault();
           window.Swal.close();
-          router.push(`/sprava/rezervacie/${Number(event.id)}`);
-        }),
+          router.push(anchor.getAttribute('href'));
+        })),
       });
 
       const contact = { phone: phoneNumber, email };

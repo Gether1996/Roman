@@ -1496,6 +1496,7 @@ a[x-apple-data-detectors] {
   color: #8a4b06;
 }
 
+.res-status-badges { display: inline-flex; flex-wrap: wrap; justify-content: inherit; gap: .3rem; }
 .res-status-badge.status-past { background: rgba(30, 44, 47, .08); color: #4d5b60; }
 
 .res-status-badge.status-cancelled {
@@ -1842,9 +1843,9 @@ button.td-notes-text:focus-visible, .td-name:focus-visible { outline: 3px solid 
 .res-card-notes { padding: .5rem .8rem; border-radius: var(--radius-sm); background: rgba(30, 44, 47, .045); font-size: .92rem; }
 .res-card-bottom { display: grid; gap: .6rem; margin-top: auto; }
 .res-card-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .5rem; }
-.res-card-actions button {
+.res-card-actions :is(a, button) {
   display: grid; justify-items: center; align-content: center; gap: .3rem; min-height: 3.5rem; padding: .4rem .2rem; border: 1px solid var(--line);
-  border-radius: var(--radius-sm); background: #fff; color: var(--text); font-size: .84rem; font-weight: 600; line-height: 1.15; overflow-wrap: normal;
+  border-radius: var(--radius-sm); background: #fff; color: var(--text); font-size: .84rem; font-weight: 600; line-height: 1.15; text-align: center; text-decoration: none; overflow-wrap: normal;
 }
 .res-card-actions i { color: var(--brand); }
 .res-card-actions .fa-ban { color: #b45309; }
@@ -1852,7 +1853,7 @@ button.td-notes-text:focus-visible, .td-name:focus-visible { outline: 3px solid 
 .res-card-delete { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: 0 .4rem; border: 0; background: none; color: #9c2a4b; font-size: .88rem; font-weight: 600; }
 .res-card :is(a, .res-card-actions button, .res-card-delete):focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; border-radius: var(--radius-sm); }
 @media (hover: hover) {
-  .res-card-actions button:hover { border-color: var(--brand); }
+  .res-card-actions :is(a, button):hover { border-color: var(--brand); }
   .res-card-delete:hover { text-decoration: underline; }
 }
 @media (max-width: 640px) {

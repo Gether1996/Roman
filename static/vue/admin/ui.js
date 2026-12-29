@@ -140,6 +140,8 @@ export function toastApproved(response, phone) {
     toast('Rezervácia bola schválená, klientovi odišlo potvrdenie.');
   } else if (response.client_email === 'failed') {
     toast(`Rezervácia je schválená, ale e-mail sa klientovi nepodarilo odoslať. ${phone ? `Zavolajte mu na ${phone} alebo ho` : 'V detaile rezervácie ho'} pošlite znova.`, 'error', 12000);
+  } else if (response.client_email === 'past') {
+    toast('Rezervácia je označená ako schválená. Termín už prebehol, klientovi nič neodišlo.');
   } else {
     toast(`Rezervácia bola schválená. Klient nemá e-mail${phone ? `, zavolajte mu na ${phone}` : ''}.`, 'success', 8000);
   }
@@ -154,6 +156,8 @@ export function toastEmailed(done, response, phone) {
     toast(`${done} E-mail sa klientovi nepodarilo odoslať. ${call}`, 'error', 12000);
   } else if (response.client_email === 'none') {
     toast(`${done} Klient nemá e-mail. ${call}`, 'success', 8000);
+  } else if (response.client_email === 'past') {
+    toast(`${done} Termín už prebehol, klientovi nič neodišlo.`);
   } else {
     toast(done);
   }

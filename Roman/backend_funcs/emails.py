@@ -7,6 +7,7 @@ reaches a header in more than one line. The internal note (personal_note) must n
 import logging
 import re
 import unicodedata
+from datetime import datetime
 from urllib.parse import quote
 
 from django.conf import settings
@@ -181,7 +182,10 @@ def send_reservation_email(kind, reservation, previous=None):
 
 
 def email_client(kind, reservation, **details):
-    """The same for the one who has to know how it ended: 'sent', 'failed', or 'none' when there is no address."""
+    """The same for the one who has to know how it ended: 'sent', 'failed', 'none' when there is no address,
+    or 'past': the salon only corrects the state of what is over, the client gets nothing about it."""
+    if reservation.datetime_to < datetime.now():
+        return 'past'
     if not reservation.email:
         return 'none'
     return 'sent' if send_reservation_email(kind, reservation, **details) else 'failed'

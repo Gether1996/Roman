@@ -239,9 +239,58 @@ class SavedClientsTests(BaseTest):
         self.assertEqual((saved.name_surname, saved.email, saved.phone_number), ('Ján Test', 'jan@test.sk', '0900123456'))
 
     def test_admin_may_change_a_saved_contact(self):
-        AlreadyMadeReservation.objects.create(name_surname='Ján Test', email='stary@test.sk', phone_number='0900000001')
+        AlreadyMadeReservation.objects.create(name_surname='Ján Test', email='stary@test.sk', phone_number='0900 123 456')  # the same phone, a new e-mail
         self.assertEqual(self.post('/create_reservation/', self.booking(), client=self.staff).status_code, 200)
         self.assertEqual(AlreadyMadeReservation.objects.get().email, 'jan@test.sk')
+
+    def saved(self, name='Anna Nová'):
+        person = AlreadyMadeReservation.objects.get(name_surname=name)
+        return person.email, person.phone_number
+
+    def test_booking_by_the_admin_keeps_the_contact_of_somebody_else(self):
+        AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna.a@test.sk', phone_number='0900 111 111')
+        anna_b = self.booking(nameSurname='Anna Nová', email='anna.b@test.sk', phone='0900 222 222')
+        self.assertEqual(self.post('/create_reservation/', anna_b, client=self.staff).status_code, 200)
+        self.assertEqual(self.saved(), ('anna.a@test.sk', '0900 111 111'))
+        self.assertEqual({(o['email'], o['phone']) for o in self.options()}, {('anna.a@test.sk', '0900 111 111'), ('anna.b@test.sk', '0900 222 222')})
+
+    def test_booking_by_the_admin_never_erases_a_known_contact(self):
+        AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna@test.sk', phone_number='0900 111 111')
+        for hour, email, phone in ((9, '', ''), (11, '', '+421 900 111 111'), (13, 'ANNA@test.sk', ''), (15, '', '0900 999 999')):
+            response = self.post('/create_reservation/', self.booking(timeSlot=f'{hour:02}:00', nameSurname='Anna Nová', email=email, phone=phone), client=self.staff)
+            self.assertEqual(response.status_code, 200, response.content)
+            saved = self.saved()
+            self.assertEqual(saved[0].lower(), 'anna@test.sk')
+            self.assertIn('111', saved[1] or '')
+
+    def test_admin_completes_and_corrects_the_contact_of_the_same_person(self):
+        AlreadyMadeReservation.objects.create(name_surname='Anna Nová')
+        for hour, email, phone, expected in (
+            (9, '', '0900 111 111', (None, '0900 111 111')),  # nothing was known
+            (11, 'anna@test.sk', '0900111111', ('anna@test.sk', '0900111111')),
+            (13, 'anna@test.sk', '0900 222 222', ('anna@test.sk', '0900 222 222')),  # only the phone was corrected
+        ):
+            self.post('/create_reservation/', self.booking(timeSlot=f'{hour:02}:00', nameSurname='Anna Nová', email=email, phone=phone), client=self.staff)
+            self.assertEqual(self.saved(), expected)
+
+    def test_editing_a_reservation_follows_the_same_rule(self):
+        AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna@test.sk', phone_number='0900 111 111')
+        mine = self.visit('Anna Nová', 'anna@test.sk', '0900 111 111', 5)
+        other = self.visit('Anna Nová', 'ina@test.sk', '0900 333 333', 6)
+        edit = lambda r, **data: self.assertEqual(self.post(f'/api/admin/reservations/{r.id}/update/', data, client=self.staff).status_code, 200)
+        edit(mine, phone_number='0900 222 222')
+        self.assertEqual(self.saved(), ('anna@test.sk', '0900 222 222'))
+        edit(mine, email='', phone_number='')
+        edit(other, phone_number='0900 444 444')
+        self.assertEqual(self.saved(), ('anna@test.sk', '0900 222 222'))
+        old = self.visit('Anna Nová', 'anna@test.sk', '0900 111 111', -30)
+        edit(old, personal_note='Len poznámka')  # an old phone of an old reservation is not a correction
+        self.assertEqual(self.saved(), ('anna@test.sk', '0900 222 222'))
+        AlreadyMadeReservation.objects.all().delete()
+        edit(mine, phone_number='0900 555 555')  # removed from the list on purpose
+        self.assertFalse(AlreadyMadeReservation.objects.exists())
+        edit(mine, name_surname='Anna Opravená')
+        self.assertEqual(self.saved('Anna Opravená'), (None, '0900 555 555'))
 
     def test_people_with_the_same_name_are_offered_apart(self):
         AlreadyMadeReservation.objects.create(name_surname='Anna Nová', email='anna@test.sk', phone_number='0900 123 456')
@@ -362,9 +411,9 @@ class ApproveLinkTests(BaseTest):
         self.assertNotRegex(page, r'10:00 –|už prebehol')
         Reservation.objects.filter(id=r.id).update(datetime_from=datetime(2020, 1, 15, 10), datetime_to=datetime(2020, 1, 15, 11))
         self.assertContains(self.client.get(link), 'Tento termín už prebehol.')
-        self.client.post(link)
+        self.assertContains(self.client.post(link), 'Termín už prebehol, klientovi sme nič neposlali.')
         r.refresh_from_db()
-        self.assertEqual((r.active, len(mail.outbox)), (True, 1))
+        self.assertEqual((r.active, len(mail.outbox)), (True, 0))
 
     def test_cancelled_and_deleted_reservations(self):
         r = self.make(consent_at=datetime.now(), email='a@test.sk')
@@ -1156,6 +1205,139 @@ class AdminReservationTests(BaseTest):
         self.client.post('/admin/accounts/customuser/', {'action': 'delete_selected', 'post': 'yes', '_selected_action': [two.id, booking_admin.id]})
         self.assertEqual(list(CustomUser.objects.all()), [self.admin])
         self.assertEqual(Reservation.objects.filter(user=None).count(), 2)
+
+
+class ClientKnowledgeTests(BaseTest):
+    """What the detail of a reservation knows about the client, "did not come" and corrections of what is over."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = Client()
+        self.staff.force_login(self.admin)
+        self.owner = CustomUser.objects.create(email='jana@test.sk', username='jana@test.sk')
+        self.now = self.visit(-1, personal_note='', user=self.owner)
+
+    def visit(self, days, name='Jana Nová', email='jana@test.sk', phone='0900 111 222', **fields):
+        start = datetime.now().replace(microsecond=0) + timedelta(days=days, hours=-2)
+        data = {'worker': 'Roman', 'status': 'Schválená', 'active': True, 'massage_name': '60 min masáž', 'consent_at': start, **fields}
+        return Reservation.objects.create(name_surname=name, email=email, phone_number=phone, datetime_from=start, datetime_to=start + timedelta(hours=1), **data)
+
+    def detail(self, r=None):
+        return self.staff.get(f'/api/admin/reservations/{(r or self.now).id}/').json()
+
+    def no_show(self, r, value=True, client=None):
+        response = self.post(f'/api/admin/reservations/{r.id}/no-show/', {'value': value}, client=client or self.staff)
+        r.refresh_from_db()
+        return response
+
+    def test_three_last_notes_of_the_same_person(self):
+        self.visit(-90, personal_note='štvrtá')
+        self.visit(-60, email=None, phone='+421900111222', name='Nová Jana', personal_note='tretia')
+        self.visit(-40)  # nothing written
+        self.visit(-30, personal_note='druhá', special_request='od klientky')
+        self.visit(-20, personal_note='Neprišiel · prvá')
+        self.visit(-10, status='Zrušená zákazníkom', active=False, special_request='zrušená')
+        self.visit(9, personal_note='budúca')
+        self.visit(-5, name='Karol Nový', email=None, personal_note='manžel')  # the same phone at home
+        self.visit(-4, email='ina@test.sk', phone='0911 000 000', personal_note='menovkyňa')
+        data = self.detail()
+        self.assertEqual([(n['personal_note'], n['special_request'], n['no_show'], n['name']) for n in data['notes']],
+                         [('prvá', '', True, ''), ('druhá', 'od klientky', False, ''), ('tretia', '', False, '')])
+        self.assertEqual(len(data['history']), 8)
+        self.assertEqual([h['name_surname'] for h in data['history'] if not h['same_name']], ['Karol Nový'])
+        self.assertNotIn('menovkyňa', json.dumps(data, ensure_ascii=False))
+        Reservation.objects.filter(name_surname='Jana Nová').exclude(id=self.now.id).delete()
+        self.assertEqual([(n['personal_note'], n['name']) for n in self.detail()['notes']], [('tretia', ''), ('manžel', 'Karol Nový')])
+
+    def test_without_a_contact_only_the_same_name_without_a_contact(self):
+        bare = self.visit(-3, email=None, phone=None)
+        self.assertEqual((self.detail(bare)['history'], self.detail(bare)['notes']), ([], []))
+        self.visit(-9, name='jana nová', email='', phone='', personal_note='tá istá')
+        self.assertEqual([n['personal_note'] for n in self.detail(bare)['notes']], ['tá istá'])
+        AlreadyMadeReservation.objects.create(name_surname='Jana Nová', email='jana@test.sk')
+        client = self.detail(bare)['client']  # an e-mail must not go to somebody else of the same name
+        self.assertEqual((client['email'], client['saved']), ('', {'email': 'jana@test.sk', 'phone': ''}))
+
+    def test_client_for_the_next_appointment(self):
+        client = lambda: self.detail()['client']
+        self.assertEqual({k: client()[k] for k in ('name_surname', 'email', 'phone', 'next', 'saved')},
+                         {'name_surname': 'Jana Nová', 'email': 'jana@test.sk', 'phone': '0900 111 222', 'next': None, 'saved': None})
+        saved = AlreadyMadeReservation.objects.create(name_surname='Jana Nová', email='JANA@test.sk', phone_number='+421 900 111 222')
+        self.assertIsNone(client()['saved'])  # only written differently
+        AlreadyMadeReservation.objects.filter(id=saved.id).update(phone_number='0900 999 999')
+        self.assertEqual((client()['phone'], client()['saved']['phone']), ('0900 111 222', '0900 999 999'))
+        Reservation.objects.filter(id=self.now.id).update(phone_number=None)
+        self.assertEqual((client()['phone'], client()['saved']), ('0900 999 999', None))
+        AlreadyMadeReservation.objects.filter(id=saved.id).update(email='ina@test.sk')
+        self.assertEqual((client()['phone'], client()['saved']), ('', None))
+        ahead = self.visit(20)
+        self.visit(10, name='Karol Nový')
+        self.assertEqual(client()['next']['date'], ahead.datetime_from.strftime('%Y-%m-%d'))
+
+    def test_did_not_come_keeps_the_note_and_can_be_taken_back(self):
+        for note in ('', 'Chodí pravidelne.'):
+            Reservation.objects.filter(id=self.now.id).update(personal_note=note)
+            before = Reservation.objects.values().get(id=self.now.id)
+            for _ in range(2):  # a double tap writes it once
+                self.assertEqual(self.no_show(self.now).json()['reservation']['no_show'], True)
+            self.assertEqual(self.now.personal_note, f'Neprišiel · {note}' if note else 'Neprišiel')
+            self.assertEqual(self.no_show(self.now, False).status_code, 200)
+            self.assertEqual(Reservation.objects.values().get(id=self.now.id), before)
+        self.assertEqual(mail.outbox, [])
+        self.assertNotIn('Chodí', ''.join(AuditLog.objects.values_list('summary', flat=True)) + ''.join(AuditLog.objects.values_list('changes', flat=True)))
+
+    def test_did_not_come_is_refused(self):
+        Reservation.objects.filter(id=self.now.id).update(personal_note='x' * 189)
+        response = self.no_show(self.now)
+        self.assertEqual((response.status_code, response.json()['error_code'], self.now.personal_note), (400, 'NOTE_TOO_LONG', 'x' * 189))
+        self.assertIn('201 znakov', response.json()['message_sk'])
+        for r in (self.visit(5), self.visit(-2, status='Čaká sa schválenie', active=False), self.visit(-2, status='Zrušená Masérom', active=False)):
+            self.assertEqual((self.no_show(r).status_code, r.personal_note), (409, None))
+        self.assertEqual(self.post(f'/api/admin/reservations/{self.now.id}/no-show/', {'value': 'áno'}, client=self.staff).status_code, 400)
+        self.assertEqual(self.no_show(self.now, client=Client()).status_code, 403)
+
+    def test_notes_reach_only_the_superuser(self):
+        secret = 'TAJNE-ZDRAVIE'
+        self.visit(-30, personal_note=secret, user=self.owner)
+        ahead = self.visit(5, personal_note=secret, user=self.owner, status='Čaká sa schválenie', active=False)
+        self.no_show(self.now)
+        self.assertIn(secret, json.dumps(self.detail()))
+        owner, clerk = Client(), Client()
+        owner.force_login(self.owner)
+        clerk.force_login(CustomUser.objects.create(email='s@test.sk', username='s@test.sk', is_staff=True))
+        pages = ['/api/bootstrap/', '/api/reservation-bootstrap/', '/api/my-reservations/', '/api/admin-calendar/', '/get_all_reservations_data/', '/api/admin/reservations/', '/api/admin/dashboard/',
+                 '/api/admin/calendar/', '/api/admin/history/', '/api/admin/reservations/export/', f'/api/admin/reservations/{self.now.id}/', f'/approve_reservation_mail/{ahead.id}/?t={approve_token(ahead.id)}',
+                 '/profile/', f'/sprava/rezervacie/nova?po={self.now.id}']
+        for client in (Client(), owner, clerk):
+            for page in pages:
+                body = client.get(page).content.decode()
+                self.assertNotIn(secret, body, page)
+                self.assertNotIn('Neprišiel', body, page)
+        with self.assertNoLogs(level='WARNING'):  # nor in a log, nor in an e-mail
+            self.post('/approve_reservation/', {'id': ahead.id}, client=self.staff)
+            self.staff.delete('/deactivate_reservation_by_admin/', json.dumps({'id': ahead.id, 'note': 'Prepáčte'}), content_type='application/json')
+        self.assertEqual(len(mail.outbox), 2)
+        for message in mail.outbox:
+            self.assertNotIn(secret, ' '.join([message.subject, message.body, *(str(body) for body, _ in message.alternatives), *(str(file) for file in message.attachments)]))
+
+    def test_what_is_over_can_be_corrected_without_an_email(self):
+        waiting = self.visit(-2, status='Čaká sa schválenie', active=False)
+        approved = self.post('/approve_reservation/', {'id': waiting.id}, client=self.staff).json()
+        cancelled = self.staff.delete('/deactivate_reservation_by_admin/', json.dumps({'id': self.now.id, 'note': ''}), content_type='application/json').json()
+        self.assertEqual((approved['client_email'], cancelled['client_email']), ('past', 'past'))
+        waiting.refresh_from_db(), self.now.refresh_from_db()
+        self.assertEqual((waiting.status, self.now.status), ('Schválená', 'Zrušená Masérom'))
+        resend = self.post('/resend_confirmation/', {'id': waiting.id}, client=self.staff)
+        self.assertEqual((resend.status_code, resend.json()['error_code']), (409, 'RESERVATION_PAST'))
+        moved = self.post(f'/api/admin/reservations/{waiting.id}/update/', {'time_from': '05:00', 'notify': True}, client=self.staff)
+        self.assertEqual(moved.json()['client_email'], 'past')
+        self.assertEqual(mail.outbox, [])
+        listed = {r['id']: r['is_past'] for r in self.staff.get('/get_all_reservations_data/').json()['reservations']}
+        self.assertEqual(listed, {str(waiting.id): True, str(self.now.id): True})
+
+    def test_badge_of_a_registered_client(self):
+        self.assertTrue(self.detail()['reservation']['has_account'])
+        self.assertFalse(self.detail(self.visit(3, user=self.admin))['reservation']['has_account'])
 
 
 class SystemConfigTests(BaseTest):

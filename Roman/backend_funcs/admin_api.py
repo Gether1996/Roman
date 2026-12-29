@@ -22,6 +22,7 @@ from accounts.models import CustomUser
 from Roman.backend_funcs import content as content_store
 from Roman.backend_funcs.audit import (AREA_LABELS, RESERVATION_FIELDS, SECTION_LABELS, change, diff_dicts, diff_snapshots,
                                        log_change, reservation_label, reservation_snapshot)
+from Roman.backend_funcs.clients import NO_SHOW, NO_SHOW_MARK, client_of, past_notes, remember_client, reservations_of_client, same_name, split_no_show
 from Roman.backend_funcs.content_defaults import VALID_DURATIONS, WORKERS
 from Roman.backend_funcs.emails import email_client
 from Roman.backend_funcs.reservation import CANCELLED_STATUSES, booking_break, slot_blocking_reservations
@@ -123,6 +124,7 @@ def serialize_reservation(reservation, prices=None):
         'consent_at': reservation.consent_at.strftime('%Y-%m-%dT%H:%M:%S') if reservation.consent_at else '',
         'is_past': reservation.datetime_to < datetime.now(),
         'has_account': bool(reservation.user_id),
+        'no_show': split_no_show(reservation.personal_note)[0],
     }
 
 
@@ -327,15 +329,41 @@ def reservation_detail(request, reservation_id):
         reservation = Reservation.objects.get(id=reservation_id)
     except Reservation.DoesNotExist:
         return error('Rezervácia sa nenašla.', 404)
-    history = []
-    if reservation.email or reservation.phone_number:
-        filters = Q()
-        if reservation.email:
-            filters |= Q(email__iexact=reservation.email)
-        if reservation.phone_number:
-            filters |= Q(phone_number=reservation.phone_number)
-        history = [serialize_reservation(r) for r in Reservation.objects.filter(filters).exclude(id=reservation.id).order_by('-datetime_from')[:15]]
-    return JsonResponse({'reservation': serialize_reservation(reservation, service_price_map()), 'history': history})
+    others = reservations_of_client(reservation)
+    return JsonResponse({
+        # What the admin has booked belongs to the admin's account, not to the client's
+        'reservation': {**serialize_reservation(reservation, service_price_map()), 'has_account': bool(reservation.user and not reservation.user.is_superuser)},
+        'history': [{**serialize_reservation(r), 'same_name': same_name(reservation, r)} for r in others[:15]],
+        'notes': past_notes(reservation, others),
+        'client': client_of(reservation, others),
+    })
+
+
+@superuser_required
+def reservation_no_show(request, reservation_id):
+    """The client did not come (or came after all): one word at the start of the internal note, nothing else changes and nobody gets an e-mail."""
+    if request.method != 'POST':
+        return error('Nesprávna metóda.', 405)
+    data = read_json(request)
+    if not isinstance(data, dict) or not isinstance(data.get('value'), bool):
+        return error('Neplatné dáta.')
+    try:
+        reservation = Reservation.objects.get(id=reservation_id)
+    except Reservation.DoesNotExist:
+        return error('Rezervácia sa nenašla.', 404)
+    if status_key(reservation) != 'approved' or reservation.datetime_from > datetime.now():
+        return error('„Neprišiel“ sa dá zapísať len pri schválenej rezervácii, ktorá už začala.', 409)
+    before, note = split_no_show(reservation.personal_note)
+    if data['value'] != before:
+        if data['value']:
+            note = f'{NO_SHOW_MARK}{note}' if note else NO_SHOW
+        limit = Reservation._meta.get_field('personal_note').max_length
+        if len(note) > limit:  # never cut
+            return error(f'So slovom „{NO_SHOW}“ by mala interná poznámka {len(note)} znakov, zmestí sa najviac {limit}. Najprv ju skráťte.', error_code='NOTE_TOO_LONG')
+        reservation.personal_note = note
+        reservation.save(update_fields=['personal_note'])
+        log_change(request, 'update', 'reservation', ('Klient neprišiel: ' if data['value'] else 'Zrušené „Neprišiel“: ') + reservation_label(reservation), obj=reservation)
+    return JsonResponse({'status': 'success', 'reservation': serialize_reservation(reservation, service_price_map())})
 
 
 @superuser_required
@@ -402,6 +430,9 @@ def reservation_update(request, reservation_id):
     diffs = diff_snapshots(before, reservation_snapshot(reservation), RESERVATION_FIELDS)
     if diffs:
         log_change(request, 'update', 'reservation', 'Upravená rezervácia: ' + reservation_label(reservation), obj=reservation, changes=diffs)
+    # Only a corrected contact is news about the client, an old phone of an old reservation is not
+    if {diff['field'] for diff in diffs} & {'name_surname', 'email', 'phone_number'}:
+        remember_client(reservation.name_surname, reservation.email, reservation.phone_number, add=reservation.name_surname != before['name_surname'])
 
     moved = new_start != old_start or new_end != old_end or worker != old_worker
     client_email = ''  # nobody asked for an e-mail

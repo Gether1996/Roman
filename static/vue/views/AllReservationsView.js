@@ -310,10 +310,12 @@ export const AllReservationsView = defineComponent({
       return 'status-pending';
     }
 
+    // What is over is not approved or cancelled here any more (the same as in the calendar), its state can be corrected in the detail.
+    const isWaiting = (r) => resStatusClass(r) === 'status-pending' && !r.is_past;
+    const canCancel = (r) => !isCancelledRes(r) && !r.is_past;
     // The e-mail says "confirmed", so only an approved reservation can get it.
-    function canResend(r) {
-      return resStatusClass(r) === 'status-ok';
-    }
+    const canResend = (r) => resStatusClass(r) === 'status-ok' && !r.is_past;
+    const nextTerm = (r) => (resStatusClass(r) === 'status-ok' || (r.is_past && !isCancelledRes(r)) ? { path: '/sprava/rezervacie/nova', query: { po: r.id } } : null);
 
     function resStatusLabel(r) {
       if (isCancelledRes(r)) return t('admin.cancelledLabel');
@@ -393,7 +395,10 @@ export const AllReservationsView = defineComponent({
       promptResend,
       saveFilesPerPage,
       resStatusClass,
+      isWaiting,
+      canCancel,
       canResend,
+      nextTerm,
       resStatusLabel,
       t,
     };
@@ -511,18 +516,18 @@ export const AllReservationsView = defineComponent({
             <p>{{ loading ? t('common.loading') : t('admin.noReservations') }}</p>
             <button v-if="!loading && isFiltered && when !== 'all'" type="button" class="btn btn-secondary-soft" @click="setWhen('all')">{{ t('admin.searchAll') }}</button>
           </div>
-          <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-phone': onPhone, 'is-pending': resStatusClass(r) === 'status-pending', 'is-cancelled': isCancelledRes(r) }">
+          <article v-for="r in reservations" :key="r.id" class="glass-panel res-card" :class="{ 'is-phone': onPhone, 'is-pending': isWaiting(r), 'is-cancelled': isCancelledRes(r) }">
             <div class="res-card-head">
               <p v-if="onPhone" class="res-card-when"><strong><span class="res-card-weekday">{{ shortDay(r) }}</span> {{ hours(r) }}</strong></p>
               <p v-else class="res-card-when"><strong><span class="res-card-weekday">{{ weekday(r) }}</span> {{ fullDay(r) }}</strong> <span>{{ hours(r) }}</span></p>
-              <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
+              <span class="res-status-badges"><span v-if="r.is_past && !isCancelledRes(r)" class="res-status-badge status-past">{{ t('admin.over') }}</span><span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span></span>
             </div>
             <div>
               <h2 class="res-card-name"><router-link :to="'/sprava/rezervacie/' + r.id" :title="t('admin.editReservation')">{{ r.name_surname }}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></router-link></h2>
               <p class="res-card-service"><span class="worker-dot" :style="r.worker === 'Evka' ? 'background:#db2777' : 'background:#0f7e7a'"></span>{{ r.worker }} · {{ massage(r) }}</p>
               <p v-if="onPhone && !opened.has(r.id) && noteLength(r)" class="res-card-hint"><i class="fa-regular fa-comment" aria-hidden="true"></i> {{ [r.special_request, r.personal_note, r.cancellation_reason].filter(Boolean).join(' · ') }}</p>
             </div>
-            <div v-if="onPhone && r.status === 'Čaká sa schválenie'" class="res-card-decide">
+            <div v-if="onPhone && isWaiting(r)" class="res-card-decide">
               <button type="button" class="btn btn-primary-strong" @click="promptApprove(r)"><i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}</button>
               <button type="button" class="btn btn-secondary-soft" @click="promptDeactivate(r)">{{ t('admin.cancelShort') }}</button>
             </div>
@@ -541,11 +546,12 @@ export const AllReservationsView = defineComponent({
                 <div v-if="r.cancellation_reason" class="td-note td-note--cancel"><span class="meta-label">{{ t('admin.cancellation') }}</span> {{ r.cancellation_reason }}</div>
               </div>
               <div class="res-card-bottom">
-                <button v-if="!onPhone && r.status === 'Čaká sa schválenie'" type="button" class="btn btn-primary-strong wide-button" @click="promptApprove(r)">
+                <button v-if="!onPhone && isWaiting(r)" type="button" class="btn btn-primary-strong wide-button" @click="promptApprove(r)">
                   <i class="fa-solid fa-check" aria-hidden="true"></i> {{ t('admin.approve') }}
                 </button>
                 <div class="res-card-actions">
-                  <button v-if="!isCancelledRes(r) && !(onPhone && r.status === 'Čaká sa schválenie')" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
+                  <router-link v-if="nextTerm(r)" :to="nextTerm(r)"><i class="fa-solid fa-calendar-plus" aria-hidden="true"></i>{{ t('admin.nextTerm') }}</router-link>
+                  <button v-if="canCancel(r) && !(onPhone && isWaiting(r))" type="button" @click="promptDeactivate(r)"><i class="fa-solid fa-ban" aria-hidden="true"></i>{{ t('admin.cancelShort') }}</button>
                   <button type="button" @click="promptNote(r)"><i class="fa-solid fa-pen" aria-hidden="true"></i>{{ t('admin.addNote') }}</button>
                   <button v-if="canResend(r)" type="button" :title="t('admin.resend')" @click="promptResend(r)"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i>{{ t('admin.resendShort') }}</button>
                 </div>
@@ -584,7 +590,7 @@ export const AllReservationsView = defineComponent({
                   <button v-if="!loading && isFiltered && when !== 'all'" type="button" class="btn btn-secondary-soft" @click="setWhen('all')">{{ t('admin.searchAll') }}</button>
                 </td>
               </tr>
-              <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': isCancelledRes(r), 'row-pending': resStatusClass(r) === 'status-pending' }">
+              <tr v-for="r in reservations" :key="r.id" :class="{ 'row-inactive': isCancelledRes(r), 'row-pending': isWaiting(r) }">
                 <td class="td-date"><strong>{{ fullDay(r) }}</strong></td>
                 <td class="td-time">{{ hours(r) }}</td>
                 <td>
@@ -602,7 +608,7 @@ export const AllReservationsView = defineComponent({
                   <span v-if="!r.phone_number && !r.email">-</span>
                 </td>
                 <td>
-                  <span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span>
+                  <span class="res-status-badges"><span class="res-status-badge" :class="resStatusClass(r)">{{ resStatusLabel(r) }}</span><span v-if="r.is_past && !isCancelledRes(r)" class="res-status-badge status-past">{{ t('admin.over') }}</span></span>
                 </td>
                 <td class="td-notes">
                   <component v-if="noteLength(r)" :is="noteLength(r) > 60 ? 'button' : 'div'" class="td-notes-text" :class="{ 'is-open': opened.has(r.id) }" :type="noteLength(r) > 60 ? 'button' : null"
@@ -614,10 +620,13 @@ export const AllReservationsView = defineComponent({
                   <span v-else class="td-muted">–</span>
                 </td>
                 <td class="td-actions">
-                  <button v-if="r.status === 'Čaká sa schválenie'" class="btn-icon btn-icon--ok" :title="t('admin.approve')" @click="promptApprove(r)">
+                  <router-link v-if="nextTerm(r)" class="btn-icon btn-icon--send" :to="nextTerm(r)" :title="t('admin.nextTerm')" :aria-label="t('admin.nextTerm')">
+                    <i class="fa-solid fa-calendar-plus"></i>
+                  </router-link>
+                  <button v-if="isWaiting(r)" class="btn-icon btn-icon--ok" :title="t('admin.approve')" @click="promptApprove(r)">
                     <i class="fa-solid fa-check"></i>
                   </button>
-                  <button v-if="!isCancelledRes(r)" class="btn-icon btn-icon--warn" :title="t('admin.cancelShort')" @click="promptDeactivate(r)">
+                  <button v-if="canCancel(r)" class="btn-icon btn-icon--warn" :title="t('admin.cancelShort')" @click="promptDeactivate(r)">
                     <i class="fa-solid fa-ban"></i>
                   </button>
                   <button class="btn-icon btn-icon--note" :title="t('admin.addNoteFull')" @click="promptNote(r)">
