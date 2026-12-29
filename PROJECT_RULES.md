@@ -133,7 +133,13 @@ TIME_ZONE = 'UTC'
 
 - Login is by **email + password** (not username).
 - Login endpoint: `POST /login_api/` → JSON response.
-- Logout: `GET /logout/` → redirects to homepage.
+- Letter case of the e-mail does not matter for signing in and for a duplicate in the registration (`find_account`, `accounts_with` in `users.py`): the exact address always wins,
+  otherwise the only account that differs just in case; when there are more, nobody is signed in. Similar letters (`á` = `a` in MySQL) are never equal. Stored addresses are not changed.
+- Refusals the form shows at the field have `error_code`: `EMAIL_EXISTS`, `NO_ACCOUNT`, `WRONG_PASSWORD` (a blocked account too, it is never signed in).
+- The window (`AuthModal.js`) keeps the typed e-mail when it moves between login, registration and forgotten password, only in memory: never in the address or in the storage. Passwords are always dropped.
+- A password is typed once and can be shown (`FormField` with `type="password"`: button with `aria-pressed`, hidden again when the form is sent). Keep `autocomplete` `current-password` / `new-password`.
+- Name, surname and phone stay required in the registration: the salon needs them for a reservation, they are filled in from the account and the profile cannot change them.
+- Logout: `GET /logout/` → redirects to homepage, the language of the visitor stays.
 - `LOGIN_URL = '/admin/login/'` (Django default admin login).
 - Forgotten password (`Roman/backend_funcs/password_reset.py`): `POST /api/password-reset/` e-mails a link to `/nove-heslo/`, the page checks it with
   `POST /api/password-reset/check/` and saves with `POST /api/password-reset/confirm/`. Django's own tokens, one use, `PASSWORD_RESET_TIMEOUT` = 1 hour.
@@ -324,6 +330,7 @@ Hours stored as `HH:MM` strings.
 - **FullCalendar 6.1.9** for the admin calendar views (the booking page has its own small day grid). Only those two pages load it, through `loadFullCalendar()` in `static/vue/utils/assets.js`; the styles of `/sprava/` load with its layout. Do not add them back to `vue_app.html`.
 - Fonts are our own files in `static/fonts/` (Plus Jakarta Sans, Cormorant Garamond; latin + latin-ext, OFL), nothing comes from Google.
 - Images: logo `mandala-logo.webp`, homepage background `mandala-bg.webp`; the big `mandala.png` is only for `og:image`. Built-in therapist photos are at most 1200 px, the `-mini` ones 200 px. Homepage on a first visit stays under 2 MB.
+- The registration must fit without scrolling on 1280×800 and 1024×768. The scrollbar of a long `.modal-card` stays between its round corners (set once in `vue-app.css`).
 - `v-reveal` (fade-in) only below the first screen: never on the hero, the promo banner or the therapist cards.
 - **FontAwesome** (self-hosted) for icons.
 - Pages outside the Vue app (`approved_reservation.html`, `error.html`, later 404 and 500) extend `page_base.html`: the look of the web and the e-mails, own styles inside,

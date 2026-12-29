@@ -121,7 +121,9 @@ function updateTitle(route) {
   }
 }
 
-router.afterEach((to) => updateTitle(to));
+// Until the content is loaded the title from the server stays, it is already in the right language.
+let isReady = false;
+router.afterEach((to) => { if (isReady) updateTitle(to); });
 
 const AppRoot = defineComponent({
   name: 'AppRoot',
@@ -183,5 +185,7 @@ store.bootstrap()
     applyTextOverrides(store.content?.texts);
     i18n.global.locale.value = store.language;
     document.documentElement.lang = store.language;
+    isReady = true;
+    updateTitle(router.currentRoute.value);
     app.mount('#app');
   });

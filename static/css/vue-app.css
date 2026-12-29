@@ -777,6 +777,14 @@ a[x-apple-data-detectors] {
   background: var(--surface-solid);
   box-shadow: 0 28px 60px rgba(29, 28, 25, 0.22);
 }
+/* A long window scrolls: the bar stays between the round corners */
+.modal-card::-webkit-scrollbar { width: 12px; }
+.modal-card::-webkit-scrollbar-button { display: none; }
+.modal-card::-webkit-scrollbar-track { margin-block: calc(var(--radius-xl) - 6px); background: transparent; }
+.modal-card::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: rgba(30, 44, 47, .3) content-box; }
+@supports not selector(::-webkit-scrollbar) {
+  .modal-card { scrollbar-width: thin; scrollbar-color: rgba(30, 44, 47, .3) transparent; }
+}
 
 .media-modal-card {
   width: min(100%, 68rem);
@@ -938,11 +946,20 @@ a[x-apple-data-detectors] {
 .auth-card p { margin: 0 0 1rem; line-height: 1.55; }
 .auth-card .auth-muted { color: var(--muted); }
 .auth-card .field input, .new-password .field input { min-height: 3rem; padding-block: .7rem; font-size: 1rem; cursor: text; }
-.auth-card .link-button { min-height: 2.75rem; }
+.auth-card .link-button { min-width: 2.75rem; min-height: 2.75rem; }
 .auth-card .auth-forgot { display: block; margin: -.8rem 0 .4rem; }
 .auth-card .auth-switch { margin: .5rem 0 0; }
 .auth-sent strong { overflow-wrap: anywhere; }
-.auth-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .8rem; }
+.auth-card .modal-actions .btn { flex: 1; }
+.auth-card .auth-offer { justify-self: start; border-color: var(--btn-line); color: var(--brand-deep); }
+.auth-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .8rem; align-items: start; }
+.auth-pair.is-contact { grid-template-columns: 1fr; }
+@media (min-width: 641px) {
+  /* The whole registration without scrolling on a notebook and on a tablet on its side */
+  .auth-card.is-register { width: min(100%, 36rem); gap: .8rem; }
+  .auth-card.is-register .field { margin-bottom: .8rem; }
+  .auth-pair.is-contact { grid-template-columns: 5fr 3fr; }
+}
 
 /* Page from the "forgotten password" e-mail */
 .new-password { max-width: 30rem; margin: 0 auto; padding: clamp(1.4rem, 5vw, 2.25rem); }
@@ -3203,6 +3220,18 @@ html.booking-active .cookie-banner { position: static; transform: none; margin: 
 @media (prefers-reduced-motion: reduce) {
   .tile-arrow { transition: none; }
 }
+
+/* Password that can be shown */
+.password-box { position: relative; }
+.field .password-box input { padding-right: 7.2rem; }
+.password-box input::-ms-reveal, .password-box input::-ms-clear { display: none; }
+.password-show {
+  position: absolute; top: 50%; right: .3rem; display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: 0 .75rem;
+  border: 0; border-radius: calc(var(--radius-sm) - 3px); background: none; color: var(--brand); font-size: .88rem; font-weight: 700; transform: translateY(-50%);
+}
+.password-show i { width: 1.25rem; text-align: center; }
+.password-show[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-deep); }
+.password-show:focus-visible { outline: 3px solid var(--brand); outline-offset: -2px; }
 
 /* Form errors */
 .field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--danger); }

@@ -2,14 +2,10 @@
 
 export const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
-/** Errors of a new password typed twice (keys: password, confirm). */
-export function newPasswordErrors(password, confirm, t) {
-  const errors = {};
-  if (!password) errors.password = t('auth.missingPassword');
-  else if (password.length < 8) errors.password = t('auth.passwordTooShort');
-  else if (!confirm) errors.confirm = t('auth.missingField');
-  else if (password !== confirm) errors.confirm = t('auth.passwordMismatch');
-  return errors;
+/** What is wrong with a new password, empty when nothing. It is typed once, the field can show it. */
+export function newPasswordError(password, t) {
+  if (!password) return t('auth.missingPassword');
+  return password.length < 8 ? t('auth.passwordTooShort') : '';
 }
 
 export function focusFirstError(form) {

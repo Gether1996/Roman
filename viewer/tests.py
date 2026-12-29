@@ -11,7 +11,7 @@ from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.cache import cache
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.template.loader import render_to_string
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -1201,6 +1201,64 @@ class RegistrationTests(BaseTest):
         self.assertFalse(CustomUser.objects.filter(is_superuser=False).exists())
         longest = {'name': 'Ž' * 30, 'surname': 'Ž' * 30, 'phone_number': '1' * 30, 'email': 'a' * 249 + '@b.sk'}
         self.assertEqual(self.register(**longest).status_code, 200)
+
+    def account(self, email, password=PASSWORD, **fields):
+        user = CustomUser(email=email, username='x', name='K', surname='T', **fields)
+        user.set_password(password)
+        user.save()
+        return user
+
+    def sign_in(self, email, password=PASSWORD):
+        """E-mail of the account signed in, or the code of the refusal."""
+        client = Client()
+        response = self.post('/login_api/', {'email': email, 'password': password}, client)
+        state = client.get('/api/bootstrap/').json()
+        self.assertEqual(state['is_authenticated'], response.status_code == 200)
+        return state['user']['email'] if response.status_code == 200 else response.json()['error_code']
+
+    def test_letter_case_of_the_email_does_not_matter(self):
+        self.register(email='Klient@test.sk')
+        for email in ('Klient@test.sk', 'klient@test.sk', ' KLIENT@TEST.SK '):
+            self.assertEqual(self.sign_in(email), 'Klient@test.sk')
+            again = self.register(email=email)
+            self.assertEqual((again.status_code, again.json()['error_code']), (400, 'EMAIL_EXISTS'))
+        self.assertEqual(self.sign_in('klient@test.sk', 'ine-heslo-1'), 'WRONG_PASSWORD')
+        self.assertEqual(self.sign_in('klient2@test.sk'), 'NO_ACCOUNT')
+        self.assertEqual(self.sign_in('klient_test.sk'), 'NO_ACCOUNT')
+        self.assertEqual(CustomUser.objects.get(is_superuser=False).email, 'Klient@test.sk')
+
+    def test_exact_address_wins_and_nobody_is_guessed(self):
+        self.account('Klient@test.sk')
+        self.account('klient@test.sk', 'druhe-heslo-2')
+        self.assertEqual(self.sign_in('Klient@test.sk'), 'Klient@test.sk')
+        self.assertEqual(self.sign_in('klient@test.sk', 'druhe-heslo-2'), 'klient@test.sk')
+        self.assertEqual(self.sign_in('klient@test.sk'), 'WRONG_PASSWORD')  # the password of the other one
+        self.assertEqual({self.sign_in('KLIENT@test.sk', p) for p in (self.PASSWORD, 'druhe-heslo-2')}, {'NO_ACCOUNT'})
+        self.assertEqual(self.register(email='KLIENT@test.sk').json()['error_code'], 'EMAIL_EXISTS')
+
+    def test_blocked_account_is_never_signed_in(self):
+        self.account('Klient@test.sk', is_active=False)
+        self.assertEqual({self.sign_in(email) for email in ('Klient@test.sk', 'klient@test.sk')}, {'WRONG_PASSWORD'})
+        self.account('klient@test.sk')
+        self.assertEqual(self.sign_in('klient@test.sk'), 'klient@test.sk')
+        self.assertEqual(self.sign_in('Klient@test.sk'), 'WRONG_PASSWORD')  # not the other one instead
+
+    def test_similar_letters_are_another_account(self):
+        similar = self.account('kliént@test.sk')
+        with patch.object(CustomUser.objects, 'filter', return_value=[similar]):  # what MySQL finds for 'klient'
+            self.assertEqual(self.sign_in('klient@test.sk'), 'NO_ACCOUNT')
+        with patch.object(CustomUser.objects, 'create', side_effect=IntegrityError):  # and its unique index refuses it
+            self.assertEqual(self.register(email='klient@test.sk').json()['error_code'], 'EMAIL_EXISTS')
+        self.assertEqual(self.sign_in('kliént@test.sk'), 'kliént@test.sk')
+
+    def test_language_stays_after_signing_out(self):
+        self.register()
+        self.client.post('/switch_language/en/')
+        self.post('/login_api/', {'email': 'klient@test.sk', 'password': self.PASSWORD})
+        self.assertRedirects(self.client.get('/logout/'), '/')
+        state = self.client.get('/api/bootstrap/').json()
+        self.assertEqual((state['is_authenticated'], state['language']), (False, 'en'))
+        self.assertContains(self.client.get('/'), '<html lang="en">')
 
 
 @patch('Roman.backend_funcs.password_reset._in_background', lambda func, *args: func(*args))

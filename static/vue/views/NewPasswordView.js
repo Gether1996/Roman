@@ -1,9 +1,9 @@
-const { defineComponent, ref, reactive, watch, nextTick } = Vue;
+const { defineComponent, ref, watch, nextTick } = Vue;
 const { useI18n } = VueI18n;
 
 import { store } from '../store.js';
 import { fetchJSON, localizedBackendMessage } from '../utils/api.js';
-import { focusFirstError, newPasswordErrors } from '../utils/authForm.js';
+import { focusFirstError, newPasswordError } from '../utils/authForm.js';
 import { FormField } from '../components/FormField.js';
 
 // Opened from the "forgotten password" e-mail: /nove-heslo/#<account>.<token>
@@ -19,8 +19,8 @@ export const NewPasswordView = defineComponent({
     const root = ref(null);
     const state = ref('checking'); // checking, offline, invalid, form, done
     const email = ref('');
-    const form = reactive({ password: '', confirm: '' });
-    const errors = ref({});
+    const password = ref('');
+    const passwordError = ref('');
     const formError = ref(null);
     const saving = ref(false);
     let link = null;
@@ -52,28 +52,26 @@ export const NewPasswordView = defineComponent({
       if (route.path !== '/nove-heslo/' || (!hash && state.value === 'done')) return;
       const [uid = '', token = ''] = hash.slice(1).split('.');
       link = { uid, token };
-      form.password = '';
-      form.confirm = '';
+      password.value = '';
       if (uid && token) checkLink();
       else show('invalid');
     }, { immediate: true });
 
-    watch(form, () => { errors.value = {}; }, { flush: 'sync' });
+    watch(password, () => { passwordError.value = ''; }, { flush: 'sync' });
 
     async function submit() {
       if (saving.value) return;
       formError.value = null;
-      errors.value = newPasswordErrors(form.password, form.confirm, t);
-      if (Object.keys(errors.value).length) {
+      passwordError.value = newPasswordError(password.value, t);
+      if (passwordError.value) {
         await nextTick();
         focusFirstError(root.value);
         return;
       }
       saving.value = true;
       try {
-        await send('/api/password-reset/confirm/', { ...link, password: form.password });
-        form.password = '';
-        form.confirm = '';
+        await send('/api/password-reset/confirm/', { ...link, password: password.value });
+        password.value = '';
         show('done');
         router.replace({ path: route.path }); // the used link does not stay in the address
         store.bootstrap().catch(() => null); // the old session of this account has just ended
@@ -86,7 +84,7 @@ export const NewPasswordView = defineComponent({
     }
 
     return {
-      store, root, state, email, form, errors, formError, saving, checkLink, submit, localizedBackendMessage, t,
+      store, root, state, email, password, passwordError, formError, saving, checkLink, submit, localizedBackendMessage, t,
     };
   },
   template: `
@@ -108,10 +106,7 @@ export const NewPasswordView = defineComponent({
 
         <template v-else-if="state === 'done'">
           <h1 tabindex="-1">{{ t('auth.resetDoneTitle') }}</h1>
-          <template v-if="store.isAuthenticated">
-            <p>{{ t('auth.successLogin') }}</p>
-            <router-link class="btn btn-primary-strong" to="/reservation/">{{ t('nav.reserve') }}</router-link>
-          </template>
+          <router-link v-if="store.isAuthenticated" class="btn btn-primary-strong" to="/reservation/">{{ t('nav.reserve') }}</router-link>
           <template v-else>
             <p>{{ t('auth.resetDoneText') }}</p>
             <button type="button" class="btn btn-primary-strong" @click="store.openAuth('login', email)">{{ t('nav.login') }}</button>
@@ -122,10 +117,8 @@ export const NewPasswordView = defineComponent({
           <h1 tabindex="-1">{{ t('auth.resetTitle') }}</h1>
           <p>{{ email }}</p>
           <input type="text" name="username" autocomplete="username" :value="email" readonly hidden />
-          <form-field id="new-password" v-model="form.password" type="password" :label="t('auth.resetTitle')" :hint="t('auth.passwordHint')" :error="errors.password"
+          <form-field id="new-password" v-model="password" type="password" :label="t('auth.resetTitle')" :hint="t('auth.passwordHint')" :error="passwordError"
             name="new-password" autocomplete="new-password" />
-          <form-field id="new-password-confirm" v-model="form.confirm" type="password" :label="t('auth.confirmPassword')" :error="errors.confirm"
-            name="confirm-password" autocomplete="new-password" />
           <p v-if="formError" class="form-error" role="alert">{{ localizedBackendMessage(formError, store.language, t('auth.failed')) }}</p>
           <button type="submit" class="btn btn-primary-strong" :disabled="saving">{{ saving ? t('common.loading') : t('auth.submitReset') }}</button>
         </form>

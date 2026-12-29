@@ -3,13 +3,33 @@ from django.http import JsonResponse
 from django.contrib.auth import login, authenticate
 import json
 from django.contrib.auth import logout as django_logout
+from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
 from accounts.models import CustomUser
 from viewer.models import AlreadyMadeReservation
 from Roman.backend_funcs.audit import log_change
+from Roman.backend_funcs.claim_reservations import _same_address
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import activate
 import re
+
+
+def accounts_with(email):
+    """Accounts with this address, letter case aside. Checked here too: the database may take similar letters for equal ('á' = 'a')."""
+    return [user for user in CustomUser.objects.filter(email__iexact=email) if _same_address(user.email, email)]
+
+
+def find_account(email):
+    """The account that signs in with this address: the one written exactly so, otherwise the only one that differs just
+    in letter case. When there are more of those, nobody (never guess whose account it is)."""
+    found = accounts_with(email)
+    matching = [user for user in found if user.email == email] or found
+    return matching[0] if len(matching) == 1 else None
+
+
+def _email_taken():
+    return JsonResponse({'status': 'error', 'error_code': 'EMAIL_EXISTS', 'message_sk': 'S týmto e-mailom už účet existuje.',
+                         'message_en': 'There is already an account with this email.'}, status=400)
 
 
 def login_api(request):
@@ -23,24 +43,26 @@ def login_api(request):
         password = json_data.get('password', '')
         if not email or not password:
             return JsonResponse({'status': 'error', 'message_sk': 'Zadajte email a heslo.', 'message_en': 'Please provide email and password.'}, status=400)
-        user_in_db_exists = CustomUser.objects.filter(email=email).exists()
-        if user_in_db_exists:
-            user = authenticate(request, email=email, password=password)
+        account = find_account(email)
+        if account:
+            user = authenticate(request, email=account.email, password=password)
             if user is not None:
                 login(request, user)
                 if user.is_superuser:
                     log_change(request, 'login', 'account', 'Prihlásenie do administrácie')
                 return JsonResponse({'status': 'success', 'message_sk': 'Prihlásenie úspešné.', 'message_en': 'Login successful.'})
             else:
-                return JsonResponse({'status': 'error', 'message_sk': 'Nesprávne heslo.', 'message_en': 'Incorrect password.'}, status=400)
+                return JsonResponse({'status': 'error', 'error_code': 'WRONG_PASSWORD', 'message_sk': 'Nesprávne heslo.', 'message_en': 'Incorrect password.'}, status=400)
         else:
-            return JsonResponse({'status': 'error', 'message_sk': 'Užívateľ s týmto emailom neexistuje.', 'message_en': 'No user with this email exists.'}, status=400)
+            return JsonResponse({'status': 'error', 'error_code': 'NO_ACCOUNT', 'message_sk': 'Účet s týmto e-mailom neexistuje.', 'message_en': 'There is no account with this email.'}, status=400)
     return JsonResponse({'status': 'error', 'message_sk': 'Zlý request.', 'message_en': 'Bad request.'}, status=405)
 
 
 def logout(request):
-    activate(request.session.get('django_language', 'sk'))
-    django_logout(request)
+    language = request.session.get('django_language')
+    django_logout(request)  # drops the whole session, the language is a choice of the visitor
+    if language:
+        request.session['django_language'] = language
     return redirect('homepage')
 
 
@@ -81,17 +103,21 @@ def registration(request):
                 return JsonResponse({'status': 'error', 'message_sk': 'Heslo musí obsahovať aspoň 8 znakov.', 'message_en': 'Password must contain at least 8 characters.'}, status=400)
 
             # Check if the user already exists
-            if CustomUser.objects.filter(email=email).exists():
-                return JsonResponse({'status': 'error', 'message_sk': 'Email už existuje.', 'message_en': 'This email is already registered.'}, status=400)
+            if accounts_with(email):
+                return _email_taken()
 
-            user = CustomUser.objects.create(
-                name=name,
-                surname=surname,
-                username=email[:30],  # not used for signing in, the column has 30 characters
-                email=email,
-                password=make_password(password),
-                phone_number=phone_number,
-            )
+            try:
+                with transaction.atomic():
+                    user = CustomUser.objects.create(
+                        name=name,
+                        surname=surname,
+                        username=email[:30],  # not used for signing in, the column has 30 characters
+                        email=email,
+                        password=make_password(password),
+                        phone_number=phone_number,
+                    )
+            except IntegrityError:  # registered at the same moment, or an address the database takes for the same
+                return _email_taken()
 
             login(request, user)
             log_change(request, 'create', 'account', f'Nová registrácia: {name} {surname} ({email})', obj=user)

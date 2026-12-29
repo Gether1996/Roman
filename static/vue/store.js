@@ -10,7 +10,7 @@ export const store = reactive({
   isBootstrapped: false,
   isAuthenticated: false,
   isSuperuser: false,
-  language: 'sk',
+  language: document.documentElement.lang === 'en' ? 'en' : 'sk', // the page itself already comes in the chosen one
   user: {
     email: '',
     name: '',
